@@ -5,6 +5,7 @@
 #include <PubSubClient.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
+#include <esp_random.h>
 
 #include "net_config.h"
 #include "ota.h"
@@ -18,6 +19,7 @@ static constexpr int32_t PROBE_TIMEOUT_MS = 3000;   // is the Cerbo broker answe
 static constexpr uint32_t KEEPALIVE_MS = 30000;       // broker timeout is 60 s
 static constexpr uint32_t RETRY_MIN_MS = 5000;
 static constexpr uint32_t RETRY_MAX_MS = 60000;
+static constexpr uint32_t REJECTED_WAIT_MS = 5 * 60000;  // cloud only, after VRM refuses the login (SPEC 5.3)
 static constexpr uint32_t UNSEEN_REPORT_MS = 60000;
 static constexpr uint32_t RESCAN_MS = 120000;           // SPEC 5.3 step 3
 static constexpr uint32_t RESCAN_MAX_MS = 30 * 60000;   // cap after repeated local failures
@@ -73,6 +75,8 @@ static LinkMode mode = LinkMode::None;
 static String portalId;     // the one in use this session
 static String discoveredId;
 static String cloudHost;
+static bool cloudRejected = false;  // VRM refused the last login
+static uint32_t cloudRejectedAt = 0;
 static uint32_t lastKeepalive = 0, lastUnseenReport = 0;
 static uint32_t lastRescan = 0;
 static uint8_t localFailStreak = 0;  // Cerbo answered the probe but local didn't connect
@@ -279,7 +283,19 @@ static bool resolveCerbo(IPAddress& ip) {
   return WiFi.hostByName(host.c_str(), ip) == 1;
 }
 
-static String clientId() { return "cyd-victron-" + String((uint32_t)ESP.getEfuseMac(), HEX); }
+// New at every start: VRM's broker can keep refusing one client ID after failed
+// logins, even once the login is right (SPEC 5.2). First used with the WiFi on,
+// so esp_random() is truly random. At most 23 characters, the MQTT 3.1.1 limit
+// every broker must accept.
+static const String& clientId() {
+  static String id;
+  if (id.isEmpty()) {
+    char tail[5];
+    snprintf(tail, sizeof(tail), "%04x", (unsigned)(esp_random() & 0xFFFF));
+    id = "cyd-victron-" + device_id_suffix() + "-" + tail;
+  }
+  return id;
+}
 
 static void connectFailed(const char* label, bool tls) {
   int rc = mqtt.state();
@@ -327,8 +343,13 @@ static bool connectCloud() {
                 mask_secret(cfg.vrmUser).c_str(), mask_secret(cfg.vrmToken).c_str());
   if (!mqtt.connect(clientId().c_str(), cfg.vrmUser.c_str(), password.c_str())) {
     connectFailed("Cloud", true);
+    int rc = mqtt.state();
+    cloudRejected = rc == 4 || rc == 5;
+    cloudRejectedAt = millis();
+    if (cloudRejected) Serial.printf("Cloud: login refused, next cloud try in %u min\n", (unsigned)(REJECTED_WAIT_MS / 60000));
     return false;
   }
+  cloudRejected = false;
   Serial.println("Cloud: broker connected, certificate verified");
   return true;
 }
@@ -380,6 +401,11 @@ static bool connectOnce() {
   if (!cloudConfigured()) {
     Serial.println("Cloud: not set up (VRM portal ID, email or token missing), no fallback");
     return false;  // keeps the local failure as the status
+  }
+  if (cloudRejected && millis() - cloudRejectedAt < REJECTED_WAIT_MS) {
+    mode = LinkMode::Cloud;
+    setState(LinkState::LoginRejected);  // keep showing why; the Cerbo is still tried at the usual pace
+    return false;
   }
   if (connectCloud()) {
     portalId = cfg.portalId;
