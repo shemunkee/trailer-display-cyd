@@ -324,6 +324,7 @@ Follows the Tanks mockup: one card per LPG tank, side by side.
 * Standard or Seasonal view (4.3B, added 2026-12-25). A setting picks the view. Standard is the normal Overview. Seasonal puts a scene along the bottom and five cards on top, picked by date (the 4.3B clock chip with a CR927 cell keeps time, set from WiFi). A month with no art shows Standard. No art down the sides. No team or league logos. Art ships with OTA updates. Check that the images fit in flash beside the two OTA slots. Demo: design/seasonal_demo.html (made up data, rough art).
   * Dec to Jan: Christmas lights and snow. Feb: Super Bowl and hearts. Mar: rodeo. Apr to May: desert and Milky Way. Jun to Aug: mountain summer. Sep: Grand Canyon river. Oct: Halloween. Nov: fall.
   * Art drafted so far: Dec to May.
+* Upgrade to Arduino core 4.x, after the 4.3B works (added 2026-12-25). Pinned at 3.3.8 for now. On 4.0.0, TFT_eSPI 2.5.43 fails (HSPI_HOST) and ota.cpp fails (mbedtls/sha256.h). Retest OTA on real hardware.
 
 ### 8.1 Plan: more than one display (not built; written 2026-11-26)
 
