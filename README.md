@@ -56,6 +56,17 @@ It's read only. It never changes anything on the Victron system.
 
 After flashing, the board asks for touch calibration (tap the center of each target with a fingernail), then opens the setup screen. From here the person who'll use it follows [docs/SETUP.md](docs/SETUP.md).
 
+### Loading the setup over USB
+
+Skips the setup screen by copying the values from a private file on your computer, `~/.config/trailer-display/<name>.conf`. The keys are listed at the top of `tools/usb_setup.py`. Flash the firmware first, then:
+
+```
+python tools/usb_setup.py <name> --dry-run
+python tools/usb_setup.py <name>
+```
+
+The first only checks. The second asks before it writes. Touch calibration and settings are kept. Needs `esptool`, which it finds in PlatformIO.
+
 ### Preparing a display for someone else
 
 1. Flash it as above and do the touch calibration.
@@ -111,7 +122,7 @@ Then start the simulator from the Wokwi extension. It reads `wokwi.toml` and `di
 |---|---|
 | `src/` | Firmware: screens, MQTT link, setup portal, OTA |
 | `include/` | Shared headers: version, certificates, OTA public key, logo, icons |
-| `tools/` | Helper scripts: release signing, key generation, logo and icon builders, update certificate list |
+| `tools/` | Helper scripts: setup over USB, release signing, key generation, logo and icon builders, update certificate list |
 | `platformio.ini` | Build settings and the three builds (`cyd_ili9341`, `cyd_st7789`, `wokwi`) |
 | `partitions_ota.csv` | Flash layout with two firmware slots for OTA |
 | `SPEC.md` | What the device does, decisions and change log |

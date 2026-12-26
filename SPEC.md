@@ -88,6 +88,7 @@ Match MPPTs by their `CustomName` (Driver, Passenger), never by device instance 
   * The ESP32 TLS library checks the chain, signature and hostname but not the dates (`MBEDTLS_HAVE_TIME_DATE` is off), so no clock sync is needed.
 * Username: VRM email. Password: `Token <access token>`
 * The token should come from a separate read only VRM user that only has access to this installation. Note this on the setup page.
+* Client ID: `cyd-victron-<last 4 MAC hex>-<4 random hex>`, new at every start. On 2026-12-25 VRM's broker kept refusing (code 5) one display's fixed ID after a rejected token was replaced with a good one, while the same login worked with any other ID; 8 minutes of silence didn't clear it. Probably a lockout from the failed logins (not confirmed by Victron). A new ID connected at once.
 * If the broker rejects the login, show "VRM token rejected" in the status. Don't just show blank screens.
 
 ### 5.3 Connection logic
@@ -95,6 +96,7 @@ Match MPPTs by their `CustomName` (Driver, Passenger), never by device instance 
 1. On boot, join the WiFi (scan for it, try to join for up to about 15s), then try local mode: look up the Cerbo address (mDNS for `.local` names, 2s) and connect to its broker
 2. If local fails, try cloud mode over the same WiFi, without rejoining. Losing the connection starts a new attempt; the WiFi is only rejoined if it dropped.
 3. While in cloud mode, every 2 minutes check whether the Cerbo's broker answers (look up the address, open and close a connection to the port, up to 3s), without dropping the cloud connection. If it answers, switch to local. If it answers but local then fails (it falls back to cloud), the wait doubles each time, up to 30 minutes, so a Cerbo that refuses our login doesn't keep knocking cloud offline. A working local connection resets it to 2 minutes.
+   * After VRM refuses the login (4 or 5), cloud is tried again only every 5 minutes. The Cerbo is still tried at the usual pace.
 4. If neither works, show the last known values greyed out with a "No connection" status, and keep retrying (built with item 11, see 5.6)
 5. Show the current source (Local or Cloud) on the Settings screen Data source row
 
@@ -270,7 +272,7 @@ All settings saved in NVS.
 * When rerunning setup, non-secret values (SSIDs, broker host/port, portal ID, VRM email) are prefilled. Passwords, GX password and token only show "Saved" / Replace; a blank field keeps the saved value.
 * A Cancel button (shown only when settings already exist) restarts without saving
 * The page checks: a WiFi is entered, port 1-65535, WiFi password empty (open network) or 8+ characters; warns if the VRM portal ID, email or token is missing (no cloud fallback). A pasted `Token ` prefix is stripped.
-* **Planned: setup over USB (decision 2026-12-18, Sabrina: option 1, for the new larger board).** The setup values can also be loaded over the USB cable at the first flash, from a per-display config file on the laptop outside the project (for example `~/.config/trailer-display/sabrina.conf`, readable only by its owner): display name, WiFi SSID and password, Cerbo address and port, GX username and password, VRM portal ID, email and token. A tool in `tools/` writes them into the board's `net` storage, so the board boots straight past the setup screen. Values go from the laptop to the board only, never into source, git or a release. The setup screen stays for anyone without the tool. Not built yet: to build with the port to the new board.
+* **Setup over USB (decision 2026-12-18, Sabrina: option 1; built for the CYD 2026-12-25).** `python tools/usb_setup.py <name>` loads the setup values over the USB cable after the firmware is flashed, from a per-display config file on the laptop outside the project (`~/.config/trailer-display/<name>.conf`; refused if other users can read it): display name, WiFi SSID and password, Cerbo address and port, GX username and password, VRM portal ID, email and token. The board then boots straight past the setup screen. The file is the whole setup: blank values are cleared on the board (blank Cerbo address and port mean the defaults). Same checks as the setup page. The VRM token key is `vrm_token` or `CYD_VRM_TOKEN`; other keys are ignored and named. It reads the whole `nvs` partition, replaces only these keys in `net` (and removes `hs_ssid`, `hs_pass` and `setup`), and copies every other entry back byte for byte, so touch calibration, settings and `ap_pass` stay. It asks before writing and reads back to check; until that passes, the old storage is kept in an owner-only backup file beside the config. `--dry-run` changes nothing. Values go from the laptop to the board only, never printed, and never into source, git or a release. The setup screen stays for anyone without the tool. The new larger board can use it as is if it keeps the same `net` keys (still to check on that board).
 
 ### 6.10 Snooze and logo
 
@@ -316,6 +318,7 @@ Follows the Tanks mockup: one card per LPG tank, side by side.
 * Control functions (Quattro mode, input current limit), with confirm dialogs, off by default
 * Temperature screens (tanks were built in 1.0.4, see 6.12)
 * Battery power and charging
+  * Show the display's own battery (added 2026-12-25). If a battery is plugged into the display, show how much power it has left. With no battery, show nothing. Label or place it so it can't be mistaken for the trailer battery. Only on boards that can measure their battery; check each board's hardware first. Where it goes on screen is still to decide.
 * Wake on pickup (motion sensor)
 * History graphs (VRM API or local)
 * Port to other displays, sharing the same data layer: plan in 8.1 (nothing built yet)
@@ -447,3 +450,6 @@ Follows the Tanks mockup: one card per LPG tank, side by side.
 | 2026-11-26 | Plan added under Later (8.1) for supporting more than one display: board layer, per-size-class layout with flex/grid, one env per board, multi-board OTA releases. Plan only, nothing built, firmware unchanged. |
 | 2026-11-26 | Supported boards list added (2.1): one build per board, rectangular and square panels only for now. ELECROW 4.3" 480x272 added as planned; its chip is unconfirmed (listing says both ESP32-S3 and LX6). Docs only, firmware unchanged. |
 | 2026-12-18 | Decided (not built): setup values can be loaded over USB from a per-display config file outside the project at the first flash (6.9), to build with the port to a larger board (8). Board not chosen yet: a Waveshare ESP32-S3 touch board (4.3" or 5", 800x480, capacitive), hard-wired to the trailer 12 V through a fused feed. Open question: read-only token as now, or a write-capable one if controls are added (8). No firmware change. |
+| 2026-12-25 | Setup over USB built for the CYD (6.9): `tools/usb_setup.py`, tests in `tools/test_usb_setup.py`. No firmware change. Serial speed 115200, since 460800 dropped data on the spare board's cable. |
+| 2026-12-25 | Cloud login: new client ID at every start, and 5 minutes between cloud tries after a refused login (5.2, 5.3). Confirmed on the spare board: the refused display connected on its first try and all paths had data. `upload_speed` lowered to 115200 (faster speeds failed through a USB hub). Not released; bump the version with the release. |
+| 2026-12-25 | Local mode confirmed on the spare board: `venus.local` found, connected on 1883, portal ID discovered, all paths had data in about 12 s after power-up. It had failed (state -2) because MQTT access was off on the Cerbo. Still to check: a long run on local, and falling back to cloud and returning. |
