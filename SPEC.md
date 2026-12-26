@@ -270,6 +270,7 @@ All settings saved in NVS.
 * When rerunning setup, non-secret values (SSIDs, broker host/port, portal ID, VRM email) are prefilled. Passwords, GX password and token only show "Saved" / Replace; a blank field keeps the saved value.
 * A Cancel button (shown only when settings already exist) restarts without saving
 * The page checks: a WiFi is entered, port 1-65535, WiFi password empty (open network) or 8+ characters; warns if the VRM portal ID, email or token is missing (no cloud fallback). A pasted `Token ` prefix is stripped.
+* **Planned: setup over USB (decision 2026-12-18, Sabrina: option 1, for the new larger board).** The setup values can also be loaded over the USB cable at the first flash, from a per-display config file on the laptop outside the project (for example `~/.config/trailer-display/sabrina.conf`, readable only by its owner): display name, WiFi SSID and password, Cerbo address and port, GX username and password, VRM portal ID, email and token. A tool in `tools/` writes them into the board's `net` storage, so the board boots straight past the setup screen. Values go from the laptop to the board only, never into source, git or a release. The setup screen stays for anyone without the tool. Not built yet: to build with the port to the new board.
 
 ### 6.10 Snooze and logo
 
@@ -444,3 +445,4 @@ Follows the Tanks mockup: one card per LPG tank, side by side.
 | 2026-11-26 | Screen mockups moved into the repo as `design/screens.html` with sources in `design/src`, so other projects can reference them. Setup mockup now shows `Victron_CYD_<name>` and "Setup: <name>". No firmware change. |
 | 2026-11-26 | Plan added under Later (8.1) for supporting more than one display: board layer, per-size-class layout with flex/grid, one env per board, multi-board OTA releases. Plan only, nothing built, firmware unchanged. |
 | 2026-11-26 | Supported boards list added (2.1): one build per board, rectangular and square panels only for now. ELECROW 4.3" 480x272 added as planned; its chip is unconfirmed (listing says both ESP32-S3 and LX6). Docs only, firmware unchanged. |
+| 2026-12-18 | Decided (not built): setup values can be loaded over USB from a per-display config file outside the project at the first flash (6.9), to build with the port to a larger board (8). Board not chosen yet: a Waveshare ESP32-S3 touch board (4.3" or 5", 800x480, capacitive), hard-wired to the trailer 12 V through a fused feed. Open question: read-only token as now, or a write-capable one if controls are added (8). No firmware change. |
