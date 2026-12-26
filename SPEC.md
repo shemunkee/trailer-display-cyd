@@ -24,6 +24,27 @@ A small wall display in the RV that shows the Victron system status I normally c
 | Power | USB only for v1 |
 | Memory | No PSRAM. Keep fonts, buffers and images lean. |
 
+**Power notes for my trailer wall install (2026-12-25):**
+
+* Screen mounts over the existing wall hole (about 5 1/8" wide x 3" tall).
+* Board: Waveshare ESP32-S3-Touch-LCD-4.3B (standard version, no case), picked over the regular 4.3.
+* Power: two wires down the wall straight to my 12V fuse box (board takes DC 7-36V on its terminal block). Own 3A fuse. No USB converter needed.
+* Fit: 4.3B glass is 112.4 x 75.1 mm. Hole is about 76 mm tall, so it may need no cut. Confirm with the board in hand. If cutting, check behind the panel first, battery cables are back there.
+* Faceplate (draw later), two pieces: a mounting plate that holds the screen and uses the four existing screw holes, and a vanity plate (about 6" x 3 3/4") that covers the clips and screws.
+* Before drawing: measure screw centers (top, bottom, left, right, one diagonal) and get the 4.3B size drawing.
+
+### 2.1 Supported boards (decided 2026-11-26)
+
+* One build per board (one PlatformIO env, one file in each release). No single image that detects its board.
+* A board is supported only when it has an env, a layout checked on the real hardware, its own file in the OTA release, and a row in this table.
+* Rectangular and square panels only for now. Round displays (the 1.46 inch ESP32-S3) are out until later.
+
+| Board | Chip | Panel | Env / FW_BUILD | Status |
+|---|---|---|---|---|
+| CYD ESP32-2432S028R, ILI9341 | ESP32 | 320 x 240 | `cyd_ili9341` | Supported, running on Sabrina's board |
+| CYD ESP32-2432S028R, ST7789 | ESP32 | 320 x 240 | `cyd_st7789` | Supported, built; not yet tested on a board |
+| ELECROW 4.3" ESP32 HMI with acrylic case | Unconfirmed: the listing says both ESP32-S3 and "LX6" (original ESP32) | 480 x 272 | TBD | Planned. Needs the chip and touch controller confirmed, then the board layer (8.1, phase 5) |
+
 ## 3. Toolchain
 
 * PlatformIO, Arduino framework
@@ -249,7 +270,6 @@ All settings saved in NVS.
 * When rerunning setup, non-secret values (SSIDs, broker host/port, portal ID, VRM email) are prefilled. Passwords, GX password and token only show "Saved" / Replace; a blank field keeps the saved value.
 * A Cancel button (shown only when settings already exist) restarts without saving
 * The page checks: a WiFi is entered, port 1-65535, WiFi password empty (open network) or 8+ characters; warns if the VRM portal ID, email or token is missing (no cloud fallback). A pasted `Token ` prefix is stripped.
-* **Planned: setup over USB (decision 2026-12-18, Sabrina: option 1, for the new larger board).** The setup values can also be loaded over the USB cable at the first flash, from a per-display config file on the laptop outside the project (for example `~/.config/trailer-display/sabrina.conf`, readable only by its owner): display name, WiFi SSID and password, Cerbo address and port, GX username and password, VRM portal ID, email and token. A tool in `tools/` writes them into the board's `net` storage, so the board boots straight past the setup screen. Values go from the laptop to the board only, never into source, git or a release. The setup screen stays for anyone without the tool. Not built yet: to build with the port to the new board.
 
 ### 6.10 Snooze and logo
 
@@ -297,8 +317,76 @@ Follows the Tanks mockup: one card per LPG tank, side by side.
 * Battery power and charging
 * Wake on pickup (motion sensor)
 * History graphs (VRM API or local)
-* Port to a larger display, sharing the same data layer
+* Port to other displays, sharing the same data layer: plan in 8.1 (nothing built yet)
 * OTA updates: built, see 5.7. Still later: a browser flasher (ESP Web Tools on GitHub Pages) for the first flash of a new unit. Each unit uses its own read only VRM user and token for its own installation.
+* Internet switching from the screen (4.3B board, added 2026-12-25). Starlink goes to the Netgear LM1200 WAN port, LM1200 LAN goes to the router, and the LM1200 SIM is the LTE backup. Try its built in failover first. If a button is still wanted, a 4.3B digital output could drive a relay that cuts Starlink power to force LTE (check output rating first). This breaks the read only rule, so decide that on purpose.
+* Standard or Seasonal view (4.3B, added 2026-12-25). A setting picks the view. Standard is the normal Overview. Seasonal puts a scene along the bottom and five cards on top, picked by date (the 4.3B clock chip with a CR927 cell keeps time, set from WiFi). A month with no art shows Standard. No art down the sides. No team or league logos. Art ships with OTA updates. Check that the images fit in flash beside the two OTA slots. Demo: design/seasonal_demo.html (made up data, rough art).
+  * Dec to Jan: Christmas lights and snow. Feb: Super Bowl and hearts. Mar: rodeo. Apr to May: desert and Milky Way. Jun to Aug: mountain summer. Sep: Grand Canyon river. Oct: Halloween. Nov: fall.
+  * Art drafted so far: Dec to May.
+
+### 8.1 Plan: more than one display (not built; written 2026-11-26)
+
+**Goal.** One firmware code base for the CYD (320 x 240, now), a 5 to 7 inch ESP32-S3 panel (about 800 x 480) and the round 1.46 inch ESP32-S3 (412 x 412). Data, MQTT, setup, NVS and OTA stay shared. The CYD must look and behave exactly as it does today.
+
+**Rules for the work**
+* The CYD builds (`cyd_ili9341`, `cyd_st7789`) keep their env names, partition table, NVS layout and `FW_BUILD` strings. Deployed displays ask for `firmware-<FW_BUILD>.bin`, so renaming one would strand them.
+* Board layer is chosen at build time (`build_src_filter` per env, plain functions, no virtual calls or runtime detection). The CYD has 82.6 % flash and little static RAM to spare.
+* Every phase ends with the CYD built and checked against the baseline (below) before the next starts. One commit per phase.
+* Start only from a confirmed working baseline. Open at the time of writing: the bottom-bar taps not responding on the board Sabrina re-flashed (2026-11-26, recalibration pending). Settle that first, or the refactor can't be told apart from it.
+
+**Board layer** (`src/boards/<board>/`, interface in `src/board.h`)
+* Display: init, rotation and flip, backlight, the LVGL display with its draw buffers and flush callback, panel log line.
+* Input: touch init and the LVGL pointer; calibration only for boards that need it (the CYD's resistive touch).
+* A `BoardInfo` with name, width, height, size class, round or not, and capability flags (`flip`, `calibrate`). Settings shows "USB side" and "Recalibrate touch" only when the board has them.
+* CYD keeps TFT_eSPI and XPT2046 and moves into `boards/cyd/` as is. TFT_eSPI can't drive RGB or QSPI panels, so the new boards bring their own driver (LovyanGFX, Arduino_GFX or esp_lcd, chosen per board when hardware is picked). That choice stays inside the board folder.
+* Per-board `lv_conf` overrides (heap size, which Montserrat sizes) via a board header included from `include/lv_conf.h`. The CYD set stays exactly 10, 12, 14, 18, 24, 36 and 64 KB.
+
+**Size classes and layout**
+* `Metrics` per class (`layout.h`): screen size, pad, gap, card pad, radius, nav size and edge, icon size, strip height, and font roles (label, row, value, tile, hero) instead of hard-coded `lv_font_montserrat_12` and so on.
+* Classes: **S** 320 x 240 (CYD; today's numbers verbatim), **L** about 800 x 480, **R** round 412 x 412. R needs its own arrangement (content inside the inscribed square, nav not a bottom bar); the screens and nav for L and R are designed in `design/` first.
+* Screens build the same widgets for every class and place them with flex or grid using the class's metrics. For S the grid tracks reproduce today's pixels. A screen that can't be made pixel-identical in flex/grid keeps fixed placement for S (and is listed in the Change log), so the CYD never changes to suit the new layout code.
+* Assets per class: nav icons from `tools/make_icons.py` at the class's size, logo scaled per class. Only the class's own assets are compiled in, so the CYD doesn't pay flash for the others.
+* The round and capacitive boards can swipe, but 6.2 says taps only. Keep taps unless Sabrina decides otherwise.
+
+**Phases**
+0. Baseline: confirmed-working 1.0.4 on the CYD, recorded sizes (RAM 37.2 %, flash 82.6 %), and a debug-only pixel hash: with fixed injected data each screen is forced to redraw and the flushed pixels are hashed and printed. Hashes are taken before any change.
+1. Board layer for the CYD, no behavior change: move `display`, `touch`, `calibration` into `boards/cyd/`, add `board.h`, split `platformio.ini` into `[common]` and `[cyd]`, shared code stops including TFT_eSPI.
+2. Metrics and font roles, S values equal to `theme.h` and the literals now in the screens. `SCREEN_W/H`, `NAV_H` and the literal fonts go through `Metrics`.
+3. Screens to flex/grid one at a time (nav, Overview, Battery, Solar, AC, Tanks, Alarms, Settings, Setup, Snooze, update dialogs), hash after each.
+4. Release tooling for several boards (see OTA below).
+5. Per new board, when its hardware is chosen: env, driver, class layout, assets, first USB flash, then add to the release.
+
+**Files that change** (shared code stays in `src/`)
+* Moved to `src/boards/cyd/`: `display.cpp/.h`, `touch.cpp/.h`, `calibration.cpp/.h`; `board.h` becomes the interface and its CYD pins go with the board.
+* Edited: `main.cpp` (board init instead of display, touch and calibration calls, `#ifdef WOKWI` moves into the CYD board), `ui.cpp/.h`, `theme.h` (colors stay, sizes move to `Metrics`), `nav.cpp`, `overview_screen.cpp`, `battery_screen.cpp`, `solar_screen.cpp`, `ac_screen.cpp`, `tanks_screen.cpp`, `alarms_screen.cpp`, `settings_screen.cpp`, `setup_screen.cpp`, `snooze.cpp`, `update_ui.cpp`, `include/lv_conf.h`, `platformio.ini`, `tools/make_icons.py`, `tools/make_release.py`, `src/ota.cpp` (one message), README.md, SPEC.md.
+* Not touched: `victron_data.*`, `mqtt_link.*`, `net_config.*`, `setup_portal.cpp`, `settings.cpp`, the rest of `ota.cpp`, `include/ota_*.h`, `partitions_ota.csv`.
+* New: `src/boards/<board>/` per board, `src/layout.h` (+ `.cpp`), per-board `lv_conf` overrides, per-class icon and logo headers, pixel-hash debug env, and a partition table per board with a different flash size.
+
+**OTA with several boards**
+* One version and one tag for all boards. A release holds `manifest.json`, `manifest.sig` and one `firmware-<build>.bin` per board. The manifest's `builds` map gets one key per board; each display reads only its own `FW_BUILD`, so older CYD firmware ignores new keys and keeps working. `MANIFEST_MAX` is 2048 bytes, about 170 per build, so up to about 11 builds fit.
+* Signature, SHA-256, no downgrade, rollback and the 60 s rule are unchanged and shared. One signing key for all boards.
+* Wrong-board protection: the `FW_BUILD` lookup, plus the ESP image header chip ID (a CYD image on an S3 should be refused by the OTA library; verify on a test board, don't assume).
+* A release that lacks a board's build must not show that board an error. Today it says "No <build> in <version>"; change it to quietly count as up to date.
+* `make_release.py` reads its build list from `platformio.ini` (a per-env release flag) instead of the hard-coded two, checks each `.bin` fits its board's slot, and builds all or none by default (`--only` for a test build). Each build takes about 5 minutes, so five boards is about 25.
+* The first flash of a new board is by USB (its partition table can't be changed over the air). A board with a different flash size gets its own partition CSV; the CYD's never changes, since changing it would need a USB reflash of every unit.
+* The refactor itself ships to deployed CYDs as an ordinary release (suggest 1.1.0, new envs exist). Same partition table, so it installs over OTA.
+
+**Risks**
+* CYD flash and static RAM headroom: mitigated by link-time selection and by checking size after every phase (stop if flash rises more than about 1 %).
+* Pixel drift from flex/grid rounding: pixel hash per screen; fixed placement kept where it can't match.
+* Touch, flip and calibration regressions: the code is moved, not rewritten, and checked on the real board after phase 1.
+* Hidden CYD assumptions in shared code (64 KB LVGL heap, DMA draw buffer, task pinning to cores 0 and 1, the backlight on GPIO 21): found by building a second board early, in phase 5.
+* RGB panels glitch while flash is written or WiFi is busy; fine for auto-install (screen asleep), but a manual install with the screen on may flicker.
+* Build flags leaking between boards (TFT_eSPI's `USER_SETUP` flags are global today): they move into the CYD envs only.
+* Layout for L and R can't be checked without hardware. Option: a PC simulator env per class (LVGL on SDL). Fiddly on Windows; Sabrina to decide if worth it.
+* Specs of the new boards (panel controller, bus, PSRAM, flash size, touch chip, backlight control) are unconfirmed until a board is chosen.
+
+**Decisions for Sabrina**
+* Which exact 5 to 7 inch and 1.46 inch boards.
+* Nav on the round display, and whether capacitive boards may swipe.
+* Version for the refactor release (1.1.0 or 1.0.5).
+* PC simulator for L and R layouts, yes or no.
+* Release builds all boards (about 25 min) or only the changed ones.
 
 ## 9. Build checklist
 
@@ -354,4 +442,5 @@ Follows the Tanks mockup: one card per LPG tank, side by side.
 | 2026-11-25 | docs/SETUP.md aligned with the firmware: exact screen and status texts, GX password optional (the display falls back to VRM when it can't read the Cerbo directly, no profile is required), troubleshooting by status line, STALE / NO DATA / NO CONNECTION markers, update check timing. README release steps now say to push before creating the release and to test on a separate test board. No firmware change. |
 | 2026-11-25 | Tanks built (moved from Later; temperature stays in Later), firmware 1.0.4. Data: `tank/+/Level, Remaining, Capacity, CustomName, FluidType, Status` (checked against the Venus dbus wiki: Level %, Remaining and Capacity m³, LPG = 8, Status 0 = Ok), new tanks group with its own update time. Tanks screen from the mockup (6.12), nav now 7 icons with Tanks between AC and Alarms (6.2), Overview tank strip with 5-bar levels that opens Tanks (6.3). Decisions (Sabrina): titles drop a trailing "Tank"; sensor problems show `--`, a "sensor" note and short status words; up to two tanks sorted by name; strip hidden when there are no LPG tanks. LVGL heap 56 to 64 KB. OTA repo spelled `shemunkee/trailer-display-cyd` (GitHub's own spelling). docs/SETUP.md updated (31 paths, Tanks screen, Overview strip). |
 | 2026-11-26 | Screen mockups moved into the repo as `design/screens.html` with sources in `design/src`, so other projects can reference them. Setup mockup now shows `Victron_CYD_<name>` and "Setup: <name>". No firmware change. |
-| 2026-12-18 | Decided (not built): setup values can be loaded over USB from a per-display config file outside the project at the first flash (6.9), to build with the port to a larger board (8). Board not chosen yet: a Waveshare ESP32-S3 touch board (4.3" or 5", 800x480, capacitive), hard-wired to the trailer 12 V through a fused feed. Open question: read-only token as now, or a write-capable one if controls are added (8). No firmware change. |
+| 2026-11-26 | Plan added under Later (8.1) for supporting more than one display: board layer, per-size-class layout with flex/grid, one env per board, multi-board OTA releases. Plan only, nothing built, firmware unchanged. |
+| 2026-11-26 | Supported boards list added (2.1): one build per board, rectangular and square panels only for now. ELECROW 4.3" 480x272 added as planned; its chip is unconfirmed (listing says both ESP32-S3 and LX6). Docs only, firmware unchanged. |
