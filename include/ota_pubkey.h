@@ -5,6 +5,6 @@
 
 static const char OTA_PUBKEY[] =
     "-----BEGIN PUBLIC KEY-----\n"
-    "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEULTeFfKhpIBHZlto23JmEE0agrS7\n"
-    "mFkcB6PqBSyXLuCHytmwNDPnMm8k91u8RDsn/4rFhGWLzEWvq1OMYaCIFA==\n"
+    "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEMjIzWyY5q5NJsHfRNOAEmF5PKDRs\n"
+    "XOS6F2185Oug147B1q1bMb1Z/DBSgN+kpqjCBVHprUcLhlonDCyEj1fMSA==\n"
     "-----END PUBLIC KEY-----\n";
