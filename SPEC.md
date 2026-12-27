@@ -322,6 +322,7 @@ Follows the Tanks mockup: one card per LPG tank, side by side.
 
 ## 8. Later (don't build yet)
 
+* Display Setup: make the software line on the Display screen clearer (Sabrina, 2026-12-27). It now says "Software 1.0.4. 1.0.5 is on GitHub; the display gets it over WiFi by itself". Say in plain words what is installed, that a newer version is out, and what the user needs to do, if anything. It must not promise the WiFi update to a display with the old signing key, which refuses it (6.9).
 * Control functions (Quattro mode, input current limit), with confirm dialogs, off by default
 * Temperature screens (tanks were built in 1.0.4, see 6.12)
 * Battery power and charging
