@@ -17,3 +17,5 @@ dist/
 
 # Python's compiled files
 __pycache__/
+# Photo for one display (SPEC 6.10): in the released software, not in the code
+include/sleep_photo.h
