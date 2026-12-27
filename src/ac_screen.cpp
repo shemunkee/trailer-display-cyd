@@ -91,7 +91,7 @@ void ac_screen_update(const VictronData& d) {
   showNum(out.r2, d.acOutAmps, "%.1f A");
   showNum(out.r3, d.acOutHz, "%.0f Hz");
 
-  // The full state name here (Bulk, Absorption, ...), unlike the Overview tile
+  // The full state name (Bulk, Absorption, ...)
   ui_set_text(stateValue, vebus_state_name(d.vebusState));
   ui_set_color(stateValue, d.vebusState == 2 ? ALARM : TEXT);
 }

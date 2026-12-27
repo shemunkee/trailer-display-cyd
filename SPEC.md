@@ -130,6 +130,7 @@ These paths are my best understanding of Venus OS. **Verify every one against th
 | Shore power | `system/0/Ac/Grid/L1/Power` |
 | Generator power | `system/0/Ac/Genset/L1/Power` |
 | AC loads | `system/0/Ac/Consumption/L1/Power` |
+| DC loads | `system/0/Dc/System/Power` (W). **To be verified on the Cerbo.** Needs a battery monitor and "Has DC system" on in the Cerbo's settings, or it has no value and the display shows `--` |
 | AC input voltage | `vebus/<inst>/Ac/ActiveIn/L1/V` |
 | AC out voltage, current, frequency | `vebus/<inst>/Ac/Out/L1/V`, `/I`, `/F` |
 | Shore input limit | `vebus/<inst>/Ac/ActiveIn/CurrentLimit` |
@@ -185,7 +186,7 @@ These paths are my best understanding of Venus OS. **Verify every one against th
 * Built-in LVGL fonts have no `·`, so the middle dot is LVGL's bullet symbol
 * Until data arrives a value shows `--`, never a made-up number
 * Cards: `#111318`, 8px radius
-* Colors: text `#F2F2F5`, muted `#9AA0B4`, divider `#23262F`, solar pink `#F0457E`, AC blue `#7C88F7`, charging green `#3FCF8E`, generator orange `#FF8A3D`, warning amber `#F5A524`, alarm red `#FF5A5F`
+* Colors: text `#F2F2F5`, muted `#9AA0B4`, divider `#23262F`, solar pink `#F0457E`, AC blue `#7C88F7`, DC teal `#5FC9D6`, charging green `#3FCF8E`, generator orange `#FF8A3D`, warning amber `#F5A524`, alarm red `#FF5A5F`
 * Nothing gets cut off at the edges. Check on the real screen, since the CYD's fonts render differently from the mockups.
 
 ### 6.2 Navigation
@@ -202,11 +203,17 @@ These paths are my best understanding of Venus OS. **Verify every one against th
 
 * Left column: AC input tile on top, Solar tile below
 * Center: SOC ring, 88px, filling to the SOC like a gauge, with SOC %, battery watts (`+` and green while charging) and voltage inside. Color by state: green charging, normal text discharging, amber at or below the low SOC setting (amber wins). Charging means battery power above 0.
-* Right column: AC loads tile on top (watts, Quattro AC out amps below), Quattro state tile below
-* **Quattro tile:** Charging (for Bulk, Absorption, Float, Storage, Equalize), Inverting, Passthru, Off, Fault (red), and so on. Below: the input limit while an AC input is live, otherwise the charge phase while charging, otherwise blank.
+* Right column: AC loads tile on top (watts, Quattro AC out amps below), DC Loads tile below
+* **DC Loads tile** (1.0.5): label "DC LOADS", watts in teal `#5FC9D6`, "DC system" below. Replaces the Quattro tile; the Quattro state stays on the AC screen (6.6). Tapping it opens the DC loads screen (6.3.1). Shows `--` when there is no value.
 * **Solar tile:** total solar watts, and kWh today added up over all MPPTs
 * **Tank strip** (2026-11-25, as in the Overview mockup): a 26px card along the bottom with the tank icon and one entry per LPG tank (up to two, sorted by name): the first word of its CustomName (Driver, Passenger) and its level as 5 bars. Lit bars = ceil(Level / 20), 0 when empty, unknown or on a sensor problem; lit bars are green, amber at or below 20%, unlit ones divider grey. No percent here. Tapping the strip opens Tanks; a tap that wakes the screen from snooze only wakes it (6.10). With the strip, tiles are 67px tall and the ring moves up to stay centered; with no LPG tank seen (yet), the strip is hidden and the tiles go back to 84px. Names are 10px (mockup 11px), so "Passenger" and its bars fit.
 * **AC input tile:** shows SHORE or GENERATOR, whichever is live, with watts. Generator in orange. When neither is live, show the last one used with "Off · last used" in grey. Save the last used source in NVS so it survives a reboot. Active input Source 1 (Grid) or 3 (Shore) counts as SHORE, with power from `Ac/Grid`; 2 is GENERATOR, with power from `Ac/Genset`. Live shore shows blue with "Connected", generator orange with "Running". Before the first value it shows the saved source with `--`.
+
+#### 6.3.1 DC loads
+
+Built in 1.0.5. One card with just the label "DC LOADS" and the watts, in the tile's teal. Opened by tapping the DC Loads tile on Overview. No nav button of its own: the bottom bar stays as in 6.2 with Overview lit, and tapping Overview goes back.
+
+* Data: `system/0/Dc/System/Power` (5.5). Still to be verified on the Cerbo: that it arrives at all, and that the watts look right against a known DC load.
 
 ### 6.4 Battery
 
@@ -338,7 +345,7 @@ Follows the Tanks mockup: one card per LPG tank, side by side.
   * Installs the released firmware with ESP Web Tools or esptool-js, then writes the `net` values with the same rules as `tools/usb_setup.py` (keep calibration, back up, read back), ported to JavaScript with the same test cases.
   * To check first: whether the page can download files from GitHub releases (if not, host the firmware beside the page), whether VRM's API allows a login test from a web page, and how to help the user pick ILI9341 or ST7789.
 * Internet switching from the screen (4.3B board, added 2026-12-25). Starlink goes to the Netgear LM1200 WAN port, LM1200 LAN goes to the router, and the LM1200 SIM is the LTE backup. Try its built in failover first. If a button is still wanted, a 4.3B digital output could drive a relay that cuts Starlink power to force LTE (check output rating first). This breaks the read only rule, so decide that on purpose.
-* Standard or Seasonal view (4.3B, added 2026-12-25). A setting picks the view. Standard is the normal Overview. Seasonal puts a scene along the bottom and five cards on top, picked by date (the 4.3B clock chip with a CR927 cell keeps time, set from WiFi). A month with no art shows Standard. No art down the sides. No team or league logos. Art ships with OTA updates. Check that the images fit in flash beside the two OTA slots. Demo: design/seasonal_demo.html (made up data, rough art).
+* Standard or Seasonal view (4.3B, added 2026-12-25). A setting picks the view. Standard is the normal Overview. Seasonal puts a scene along the bottom and five cards on top (the Loads card shows AC watts with DC loads under them, such as "DC 69 W"), picked by date (the 4.3B clock chip with a CR927 cell keeps time, set from WiFi). A month with no art shows Standard. No art down the sides. No team or league logos. Art ships with OTA updates. Check that the images fit in flash beside the two OTA slots. Demo: design/seasonal_demo.html (made up data, rough art).
   * Dec to Jan: Christmas lights and snow. Feb: Super Bowl and hearts. Mar: rodeo. Apr to May: desert and Milky Way. Jun to Aug: mountain summer. Sep: Grand Canyon river. Oct: Halloween. Nov: fall.
   * Art drafted so far: Dec to May.
 * Upgrade to Arduino core 4.x, after the 4.3B works (added 2026-12-25). Pinned at 3.3.8 for now. On 4.0.0, TFT_eSPI 2.5.43 fails (HSPI_HOST) and ota.cpp fails (mbedtls/sha256.h). Retest OTA on real hardware.
@@ -469,3 +476,5 @@ Follows the Tanks mockup: one card per LPG tank, side by side.
 | 2026-12-25 | Local mode confirmed on the spare board: `venus.local` found, connected on 1883, portal ID discovered, all paths had data in about 12 s after power-up. It had failed (state -2) because MQTT access was off on the Cerbo. Still to check: a long run on local, and falling back to cloud and returning. |
 | 2026-12-25 | Display Setup built for the Mac (6.9): `tools/setup_app.py`, `tools/setup_app.html`, `tools/Display Setup.command`, tests in `tools/test_setup_app.py`. Setup web page for other people specified under Later (8), not built. |
 | 2026-12-27 | Display Setup: three screens with Back, Next and Refresh, plug-in detection, pick or make a config, installs the software only when it's older than the latest release, shows passwords and tokens (6.9). Tested with a pretend display only; not yet on a real one. No firmware change. |
+| 2026-12-27 | Design only: the Overview's Quattro tile becomes DC Loads, with a DC loads screen opened by tapping it (6.3, 6.3.1), in the 320x240 mockups, both 800x480 Overviews and `design/seasonal_demo.html`. Quattro state stays on the AC screen. Path `system/0/Dc/System/Power` to be verified on the Cerbo (5.5). No firmware change. |
+| 2026-12-27 | DC Loads built (6.3, 6.3.1), firmware 1.0.5: tile in place of the Quattro tile, its own screen when tapped, one more path (5.5). Checked in the Mac simulator; not yet on a board, and the path isn't verified on the Cerbo. 1.0.5 also carries the cloud login fix of 2026-12-25. |

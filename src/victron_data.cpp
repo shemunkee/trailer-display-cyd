@@ -158,6 +158,7 @@ void victron_data_on_message(const char* path, const uint8_t* payload, unsigned 
     else if (!strcmp(rest, "Ac/Grid/L1/Power")) setNum(data.gridWatts, v), group = GROUP_AC;
     else if (!strcmp(rest, "Ac/Genset/L1/Power")) setNum(data.gensetWatts, v), group = GROUP_AC;
     else if (!strcmp(rest, "Ac/Consumption/L1/Power")) setNum(data.loadWatts, v), group = GROUP_AC;
+    else if (!strcmp(rest, "Dc/System/Power")) setNum(data.dcLoadWatts, v), group = GROUP_DC;
   } else if (!strcmp(service, "battery")) {
     if (!strcmp(rest, "ConsumedAmphours")) setNum(data.consumedAh, v), group = GROUP_BATTERY;
     else if (!strncmp(rest, "Alarms/", 7)) setAlarm(AlarmDevice::Battery, inst, rest + 7, 0, levelOf(v), 0);
@@ -234,8 +235,6 @@ const char* vebus_state_name(int s) {
     default: return "--";
   }
 }
-
-bool vebus_state_charging(int s) { return s >= 3 && s <= 7; }
 
 // solarcharger/<inst>/State codes
 const char* mppt_state_name(int s) {

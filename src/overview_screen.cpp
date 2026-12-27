@@ -29,7 +29,7 @@ struct StripTank {
   lv_obj_t *box, *name, *seg[SEGMENTS];
 };
 
-static Tile acIn, solar, loads, quattro;
+static Tile acIn, solar, loads, dcLoads;
 static lv_obj_t *ring, *socLabel, *powerLabel, *voltsLabel;
 static lv_obj_t* strip;  // tank strip, shown while there are LPG tanks (SPEC 6.3)
 static StripTank stripTanks[TANKS_SHOWN];
@@ -62,7 +62,7 @@ static void layout(bool withStrip) {
   layoutWithStrip = withStrip;
   int h = withStrip ? CONTENT_H - STRIP_H - GAP : CONTENT_H;  // 142 or 176
   int tileH = (h - GAP) / 2;                                   // 67 or 84
-  lv_obj_t* tiles[] = {acIn.card, solar.card, loads.card, quattro.card};
+  lv_obj_t* tiles[] = {acIn.card, solar.card, loads.card, dcLoads.card};
   for (int i = 0; i < 4; i++) {
     lv_obj_set_size(tiles[i], COL_W, tileH);
     lv_obj_set_pos(tiles[i], i < 2 ? 0 : RIGHT_X, i % 2 ? tileH + GAP : 0);
@@ -73,6 +73,7 @@ static void layout(bool withStrip) {
 }
 
 static void onStrip(lv_event_t*) { nav_show(Page::Tanks); }
+static void onDcLoads(lv_event_t*) { nav_show(Page::DcLoads); }
 
 static void plainChild(lv_obj_t* o) {
   lv_obj_remove_style_all(o);
@@ -133,10 +134,13 @@ void overview_screen_create(lv_obj_t* page) {
   acIn = makeTile(page, 0, 0, &lv_font_montserrat_18);
   solar = makeTile(page, 0, 0, &lv_font_montserrat_18);
   loads = makeTile(page, RIGHT_X, 0, &lv_font_montserrat_18);
-  quattro = makeTile(page, RIGHT_X, 0, &lv_font_montserrat_14);
+  dcLoads = makeTile(page, RIGHT_X, 0, &lv_font_montserrat_18);
   lv_label_set_text(solar.title, "SOLAR");
   lv_label_set_text(loads.title, "AC LOADS");
-  lv_label_set_text(quattro.title, "QUATTRO");
+  lv_label_set_text(dcLoads.title, "DC LOADS");
+  lv_label_set_text(dcLoads.sub, "DC system");
+  lv_obj_add_flag(dcLoads.card, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(dcLoads.card, onDcLoads, LV_EVENT_CLICKED, nullptr);
   lv_obj_set_style_text_color(solar.value, lv_color_hex(SOLAR), 0);
   lv_obj_set_style_text_color(loads.value, lv_color_hex(AC), 0);
 
@@ -246,18 +250,11 @@ static void updateLoads(const VictronData& d) {
   }
 }
 
-static void updateQuattro(const VictronData& d) {
+static void updateDcLoads(const VictronData& d) {
   char buf[24];
-  bool charging = vebus_state_charging(d.vebusState);
-  ui_set_text(quattro.value, charging ? "Charging" : vebus_state_name(d.vebusState));
-  ui_set_color(quattro.value, d.vebusState == 2 ? ALARM : TEXT);  // Fault
-  bool acLive = d.acSource >= 1 && d.acSource <= 3;
-  if (acLive && !isnan(d.inputLimitAmps)) {
-    snprintf(buf, sizeof(buf), "%.0f A limit", d.inputLimitAmps);
-    ui_set_text(quattro.sub, buf);
-  } else {
-    ui_set_text(quattro.sub, charging ? vebus_state_name(d.vebusState) : "");  // Bulk, Absorption, ...
-  }
+  ui_fmt_watts(buf, sizeof(buf), d.dcLoadWatts);
+  ui_set_text(dcLoads.value, buf);
+  ui_set_color(dcLoads.value, DC);
 }
 
 // Tank strip (SPEC 6.3): first word of each name, level as 5 bars
@@ -297,5 +294,5 @@ void overview_screen_update(const VictronData& d) {
   updateRing(d);
   updateSolar(d);
   updateLoads(d);
-  updateQuattro(d);
+  updateDcLoads(d);
 }

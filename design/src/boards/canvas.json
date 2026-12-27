@@ -23,6 +23,13 @@
       "x": 400,
       "y": 0
     },
+    "DCLoads.dc.html": {
+      "h": 240,
+      "title": "1c DC loads (tap the tile)",
+      "w": 320,
+      "x": 2000,
+      "y": 0
+    },
     "Main.dc.html": {
       "h": 240,
       "title": "1 Overview",
@@ -99,7 +106,7 @@
       "w": 520,
       "x": 0,
       "y": 760,
-      "text": "Tap the icons in the bottom bar to jump to any screen. Red dot on the bell means an active alarm. Sample values only. Settings saved on device. Snooze shows the logo for 3s, then backlight off. Tap to wake. AC in tile shows whichever source is live (Shore or Generator), else the last one used. Data: tries the Cerbo hotspot first, falls back to VRM cloud."
+      "text": "Tap the icons in the bottom bar to jump to any screen. Tap the DC Loads tile on Overview for the DC loads screen. Red dot on the bell means an active alarm. Sample values only. Settings saved on device. Snooze shows the logo for 3s, then backlight off. Tap to wake. AC in tile shows whichever source is live (Shore or Generator), else the last one used. Data: tries the Cerbo hotspot first, falls back to VRM cloud."
     },
     "t": {
       "kind": "title1",
@@ -119,6 +126,7 @@
     "Settings.dc.html",
     "Snooze.dc.html",
     "MainGen.dc.html",
+    "DCLoads.dc.html",
     "Setup.dc.html",
     "Tanks.dc.html",
     "TankIcons.dc.html"

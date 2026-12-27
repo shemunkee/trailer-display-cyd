@@ -9,7 +9,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-enum DataGroup : uint8_t { GROUP_BATTERY, GROUP_SOLAR, GROUP_AC, GROUP_QUATTRO, GROUP_TANKS, GROUP_COUNT };
+enum DataGroup : uint8_t { GROUP_BATTERY, GROUP_SOLAR, GROUP_AC, GROUP_QUATTRO, GROUP_TANKS, GROUP_DC, GROUP_COUNT };
 
 static constexpr int MAX_MPPTS = 4;
 static constexpr int MAX_ALARMS = 12;
@@ -65,6 +65,7 @@ struct VictronData {
   float gridWatts = NAN, gensetWatts = NAN, loadWatts = NAN;
   float acInVolts = NAN;
   float acOutVolts = NAN, acOutAmps = NAN, acOutHz = NAN, inputLimitAmps = NAN;
+  float dcLoadWatts = NAN;  // system/0/Dc/System/Power; needs "Has DC system" on in the Cerbo
   // Quattro
   int vebusState = -1;
   // Tanks
@@ -85,7 +86,6 @@ void victron_data_get(VictronData& out);
 
 // Helpers for the screens
 const char* vebus_state_name(int state);  // Off, Inverting, Bulk, ...
-bool vebus_state_charging(int state);     // Bulk, Absorption, Float, Storage, Equalize
 const char* mppt_state_name(int state);   // Off, Bulk, Absorption, Float, ...
 
 // The MPPT whose CustomName contains `name` (case-insensitive), or nullptr

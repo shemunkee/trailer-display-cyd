@@ -13,6 +13,7 @@ constexpr uint32_t DIVIDER = 0x23262F;
 constexpr uint32_t SOLAR   = 0xF0457E;
 constexpr uint32_t AC      = 0x7C88F7;
 constexpr uint32_t CHARGE  = 0x3FCF8E;
+constexpr uint32_t DC      = 0x5FC9D6;
 constexpr uint32_t GEN     = 0xFF8A3D;
 constexpr uint32_t WARN    = 0xF5A524;
 constexpr uint32_t ALARM   = 0xFF5A5F;
