@@ -73,6 +73,33 @@ void ui_fmt_watts(char* buf, size_t len, float w, bool sign) {
   else snprintf(buf, len, sign ? "%+.1f kW" : "%.1f kW", w / 1000.0f);
 }
 
+lv_obj_t* ui_bar(lv_obj_t* parent, int radius, bool vertical) {
+  lv_obj_t* bar = lv_obj_create(parent);
+  lv_obj_remove_style_all(bar);
+  lv_obj_remove_flag(bar, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_style_radius(bar, radius, 0);
+  lv_obj_t* fill = lv_obj_create(bar);
+  lv_obj_remove_style_all(fill);
+  lv_obj_remove_flag(fill, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_remove_flag(fill, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_size(fill, lv_pct(vertical ? 100 : 0), lv_pct(vertical ? 0 : 100));
+  lv_obj_align(fill, vertical ? LV_ALIGN_BOTTOM_MID : LV_ALIGN_LEFT_MID, 0, 0);
+  lv_obj_set_style_radius(fill, radius, 0);
+  lv_obj_set_style_bg_opa(fill, LV_OPA_COVER, 0);
+  lv_obj_set_user_data(bar, (void*)(intptr_t)vertical);
+  return bar;
+}
+
+void ui_bar_set(lv_obj_t* bar, int pct, uint32_t color) {
+  lv_obj_t* fill = lv_obj_get_child(bar, 0);
+  int32_t size = lv_pct(LV_CLAMP(0, pct, 100));
+  if (lv_obj_get_user_data(bar)) {
+    if (lv_obj_get_style_height(fill, 0) != size) lv_obj_set_height(fill, size);
+  } else if (lv_obj_get_style_width(fill, 0) != size) lv_obj_set_width(fill, size);
+  lv_color_t c = lv_color_hex(ui_color(color));
+  if (!lv_color_eq(lv_obj_get_style_bg_color(fill, 0), c)) lv_obj_set_style_bg_color(fill, c, 0);
+}
+
 lv_obj_t* ui_rows(lv_obj_t* parent) {
   lv_obj_t* c = lv_obj_create(parent);
   lv_obj_remove_style_all(c);

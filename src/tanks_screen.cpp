@@ -75,16 +75,12 @@ static TankCard makeCard(lv_obj_t* page, int x) {
   lv_obj_set_style_pad_column(body, 10, 0);
   lv_obj_remove_flag(body, LV_OBJ_FLAG_SCROLLABLE);
 
-  // Taller than wide, so LVGL fills it from the bottom
-  k.bar = lv_bar_create(body);
+  k.bar = ui_bar(body, 9, true);
   lv_obj_set_size(k.bar, BAR_W, lv_pct(100));
-  lv_bar_set_range(k.bar, 0, 100);
-  lv_obj_set_style_bg_opa(k.bar, LV_OPA_TRANSP, LV_PART_MAIN);
-  lv_obj_set_style_border_width(k.bar, 2, LV_PART_MAIN);
-  lv_obj_set_style_border_color(k.bar, lv_color_hex(DIVIDER), LV_PART_MAIN);
-  lv_obj_set_style_radius(k.bar, 9, LV_PART_MAIN);
-  lv_obj_set_style_pad_all(k.bar, 2, LV_PART_MAIN);
-  lv_obj_set_style_radius(k.bar, 6, LV_PART_INDICATOR);
+  lv_obj_set_style_border_width(k.bar, 2, 0);
+  lv_obj_set_style_border_color(k.bar, lv_color_hex(DIVIDER), 0);
+  lv_obj_set_style_pad_all(k.bar, 2, 0);
+  lv_obj_set_style_radius(lv_obj_get_child(k.bar, 0), 6, 0);
 
   lv_obj_t* right = column(body);
   lv_obj_set_height(right, lv_pct(100));
@@ -115,13 +111,6 @@ void tanks_screen_create(lv_obj_t* page) {
   for (int& s : loggedStatus) s = -2;
 }
 
-static void setBar(lv_obj_t* bar, int value, uint32_t color) {
-  if (lv_bar_get_value(bar) != value) lv_bar_set_value(bar, value, LV_ANIM_OFF);
-  lv_color_t c = lv_color_hex(ui_color(color));
-  if (!lv_color_eq(lv_obj_get_style_bg_color(bar, LV_PART_INDICATOR), c))
-    lv_obj_set_style_bg_color(bar, c, LV_PART_INDICATOR);
-}
-
 static void showCard(TankCard& k, const TankData& t) {
   char buf[40];
   tank_title(t, buf, sizeof(buf));
@@ -146,7 +135,7 @@ static void showCard(TankCard& k, const TankData& t) {
     if (t.status != 0) ui_set_text(k.left, "--");
     ui_set_text(k.status, t.status > 0 ? tank_status_name(t.status) : t.status == 0 ? "OK" : "--");
     ui_set_color(k.status, t.status > 0 ? WARN : TEXT);
-    setBar(k.bar, 0, MUTED);
+    ui_bar_set(k.bar, 0, MUTED);
     return;
   }
   lv_obj_add_flag(k.note, LV_OBJ_FLAG_HIDDEN);
@@ -157,8 +146,7 @@ static void showCard(TankCard& k, const TankData& t) {
   ui_set_color(k.pct, color);
   ui_set_text(k.status, low ? "Low" : "OK");
   ui_set_color(k.status, color);
-  int v = constrain((int)(t.level + 0.5f), 0, 100);
-  setBar(k.bar, v, color);
+  ui_bar_set(k.bar, (int)(t.level + 0.5f), color);
 }
 
 // Log what the screens can't say: extra tanks, and sensor problems by their Venus name
