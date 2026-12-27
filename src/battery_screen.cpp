@@ -24,13 +24,10 @@ void battery_screen_create(lv_obj_t* page) {
   lv_obj_set_style_text_letter_space(t, 1, 0);
   socValue = ui_text(card, "--", &lv_font_montserrat_36, TEXT);
 
-  socBar = lv_bar_create(card);
+  socBar = ui_bar(card, 4);
   lv_obj_set_size(socBar, CARD_W - 2 * CARD_PAD, 8);
-  lv_bar_set_range(socBar, 0, 100);
-  lv_obj_set_style_radius(socBar, 4, LV_PART_MAIN);
-  lv_obj_set_style_radius(socBar, 4, LV_PART_INDICATOR);
-  lv_obj_set_style_bg_color(socBar, lv_color_hex(DIVIDER), LV_PART_MAIN);
-  lv_obj_set_style_bg_opa(socBar, LV_OPA_COVER, LV_PART_MAIN);
+  lv_obj_set_style_bg_color(socBar, lv_color_hex(DIVIDER), 0);
+  lv_obj_set_style_bg_opa(socBar, LV_OPA_COVER, 0);
 
   stateLabel = ui_text(card, "", &lv_font_montserrat_12, MUTED);
 
@@ -50,19 +47,13 @@ void battery_screen_update(const VictronData& d) {
   bool low = !isnan(d.soc) && d.soc <= settings_get().lowSocPct;
 
   // SOC card
-  if (isnan(d.soc)) {
-    ui_set_text(socValue, "--");
-    lv_bar_set_value(socBar, 0, LV_ANIM_OFF);
-  } else {
+  if (isnan(d.soc)) ui_set_text(socValue, "--");
+  else {
     snprintf(buf, sizeof(buf), "%.0f%%", d.soc);
     ui_set_text(socValue, buf);
-    int v = (int)(d.soc + 0.5f);
-    if (lv_bar_get_value(socBar) != v) lv_bar_set_value(socBar, v, LV_ANIM_OFF);
   }
   ui_set_color(socValue, low ? WARN : TEXT);
-  lv_color_t barColor = lv_color_hex(ui_color(low ? WARN : charging ? CHARGE : TEXT));
-  if (!lv_color_eq(lv_obj_get_style_bg_color(socBar, LV_PART_INDICATOR), barColor))
-    lv_obj_set_style_bg_color(socBar, barColor, LV_PART_INDICATOR);
+  ui_bar_set(socBar, isnan(d.soc) ? 0 : (int)(d.soc + 0.5f), low ? WARN : charging ? CHARGE : TEXT);
 
   if (isnan(d.battWatts)) ui_set_text(stateLabel, "");
   else ui_set_text(stateLabel, charging ? "Charging" : d.battWatts < 0 ? "Discharging" : "Idle");

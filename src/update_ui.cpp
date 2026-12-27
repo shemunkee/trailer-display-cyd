@@ -115,19 +115,15 @@ static void showProgress(const OtaStatus& st) {
     snprintf(buf, sizeof(buf), "Updating to %s", st.latest);
     lv_obj_t* t = ui_text(progress, buf, &lv_font_montserrat_18, TEXT);
     lv_obj_align(t, LV_ALIGN_CENTER, 0, -30);
-    progressBar = lv_bar_create(progress);
+    progressBar = ui_bar(progress, 4);
     lv_obj_set_size(progressBar, 220, 8);
-    lv_bar_set_range(progressBar, 0, 100);
-    lv_obj_set_style_radius(progressBar, 4, LV_PART_MAIN);
-    lv_obj_set_style_radius(progressBar, 4, LV_PART_INDICATOR);
-    lv_obj_set_style_bg_color(progressBar, lv_color_hex(DIVIDER), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(progressBar, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(progressBar, lv_color_hex(AC), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(progressBar, lv_color_hex(DIVIDER), 0);
+    lv_obj_set_style_bg_opa(progressBar, LV_OPA_COVER, 0);
     lv_obj_align(progressBar, LV_ALIGN_CENTER, 0, 0);
     progressText = ui_text(progress, "", &lv_font_montserrat_12, MUTED);
     lv_obj_align(progressText, LV_ALIGN_CENTER, 0, 22);
   }
-  if (lv_bar_get_value(progressBar) != st.progress) lv_bar_set_value(progressBar, st.progress, LV_ANIM_OFF);
+  ui_bar_set(progressBar, st.progress, AC);
   char buf[48];
   if (st.state == OtaState::Restarting) snprintf(buf, sizeof(buf), "Done, restarting");
   else snprintf(buf, sizeof(buf), "%u%%  " LV_SYMBOL_BULLET "  Keep it plugged in", st.progress);

@@ -7,6 +7,7 @@
 #include <esp_ota_ops.h>
 #include <mbedtls/pk.h>
 #include <mbedtls/sha256.h>
+#include <mbedtls/x509.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -128,32 +129,59 @@ static bool newer(const char* a, const char* b) {
 
 static String releaseUrl(const char* path) { return String("https://github.com/") + OTA_REPO + "/releases/" + path; }
 
-// GitHub answers with a redirect to its file host; both are checked against OTA_CA
-static bool open(HTTPClient& http, WiFiClientSecure& tls, const String& url, char* err, size_t errLen) {
-  tls.setCACert(OTA_CA);
+static constexpr int MAX_HOPS = 4;
+
+static bool isRedirect(int code) { return code == 301 || code == 302 || code == 303 || code == 307 || code == 308; }
+
+// GitHub answers with a redirect to its file host. Each host is checked against
+// one short list of roots at a time: all of them at once ran out of memory, which
+// shows up as a failed certificate check. The likely list goes first.
+static bool open(HTTPClient& http, WiFiClientSecure& tls, String url, char* err, size_t errLen) {
+  static const char* const LISTS[] = {OTA_CA_GITHUB, OTA_CA_FILES, OTA_CA_SPARE};
+  constexpr int LIST_COUNT = sizeof(LISTS) / sizeof(LISTS[0]);
   tls.setHandshakeTimeout(15);
-  http.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
+  http.setReuse(false);
+  http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
   http.setTimeout(HTTP_TIMEOUT_MS);
   http.setUserAgent("cyd-victron-display");
-  if (!http.begin(tls, url)) {
-    snprintf(err, errLen, "Couldn't start HTTPS");
-    return false;
-  }
-  int code = http.GET();
-  if (code != 200) {
-    if (code < 0) {
-      char tlsErr[64] = "";
-      tls.lastError(tlsErr, sizeof(tlsErr));
-      snprintf(err, errLen, "No connection (%d)", code);
-      Serial.printf("OTA: %s failed: %s %s\n", url.c_str(), http.errorToString(code).c_str(), tlsErr);
-    } else {
-      snprintf(err, errLen, code == 404 ? "No release found" : "Server said %d", code);
-      Serial.printf("OTA: %s answered %d\n", url.c_str(), code);
+  for (int hop = 0; hop < MAX_HOPS; hop++) {
+    if (!url.startsWith("https://")) {
+      snprintf(err, errLen, "Couldn't start HTTPS");
+      return false;
     }
+    String host = url.substring(8, url.indexOf('/', 8));  // the log leaves out the rest: it can hold a signed link
+    int first = host == "github.com" ? 0 : 1;
+    int code = 0;
+    for (int i = 0; i < LIST_COUNT; i++) {
+      tls.setCACert(LISTS[(first + i) % LIST_COUNT]);
+      if (!http.begin(tls, url)) {
+        snprintf(err, errLen, "Couldn't start HTTPS");
+        return false;
+      }
+      code = http.GET();
+      if (code >= 0) break;
+      char tlsErr[64] = "";
+      bool certRefused = tls.lastError(tlsErr, sizeof(tlsErr)) == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED;
+      Serial.printf("OTA: %s failed: %s %s\n", host.c_str(), http.errorToString(code).c_str(), tlsErr);
+      snprintf(err, errLen, certRefused ? "GitHub security check" : "No connection (%d)", code);
+      http.end();
+      tls.stop();
+      if (!certRefused) return false;  // another list wouldn't help
+    }
+    if (code < 0) return false;
+    if (code == 200) return true;
+    String next = isRedirect(code) ? http.getLocation() : String();
     http.end();
-    return false;
+    tls.stop();
+    if (next.isEmpty()) {
+      snprintf(err, errLen, code == 404 ? "No release found" : "Server said %d", code);
+      Serial.printf("OTA: %s answered %d\n", host.c_str(), code);
+      return false;
+    }
+    url = next;
   }
-  return true;
+  snprintf(err, errLen, "Too many redirects");
+  return false;
 }
 
 // Small file into a buffer
