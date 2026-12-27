@@ -17,14 +17,18 @@
 #include "theme.h"
 
 static constexpr uint32_t LOGO_MS = 1000;
-static constexpr uint32_t PHOTO_MS = 5000;
+static constexpr uint32_t PHOTO_MS = 60000;      // before sleeping
+static constexpr uint32_t PHOTO_WAKE_MS = 5000;  // after the waking tap
 static constexpr uint32_t CHECK_MS = 100;
 
-enum class State { Awake, Logo, Asleep };
+enum class State { Awake, Logo, Asleep, WakePhoto };
 
 static State state = State::Awake;
 static uint32_t logoShownAt = 0;
 static uint32_t showMs = LOGO_MS;
+static bool photo = false;       // this display shows the photo
+static bool coverHeld = false;   // a finger is on the cover
+static uint32_t wokeAt = 0;
 static lv_image_dsc_t logoDsc;
 static lv_obj_t* cover;  // full-screen black cover with the logo, on the top layer; also catches the wake tap
 
@@ -67,8 +71,17 @@ void snooze_wake() {
 // The waking tap: light up on press, but keep the cover until the finger lifts,
 // otherwise LVGL would hand the same press to whatever is underneath
 static void onCover(lv_event_t* e) {
-  if (lv_event_get_code(e) == LV_EVENT_PRESSED) lightUp();
-  else lv_obj_add_flag(cover, LV_OBJ_FLAG_HIDDEN);  // RELEASED or PRESS_LOST
+  coverHeld = lv_event_get_code(e) == LV_EVENT_PRESSED;
+  if (coverHeld) {
+    bool slept = state == State::Asleep;
+    lightUp();
+    if (slept && photo) {  // the cover, with the photo, stays a little longer; another tap skips it
+      state = State::WakePhoto;
+      wokeAt = millis();
+    }
+  } else if (state != State::WakePhoto) {  // RELEASED or PRESS_LOST
+    lv_obj_add_flag(cover, LV_OBJ_FLAG_HIDDEN);
+  }
 }
 
 static void tick(lv_timer_t*) {
@@ -94,6 +107,9 @@ static void tick(lv_timer_t*) {
       break;
     case State::Asleep:
       break;
+    case State::WakePhoto:
+      if (millis() - wokeAt >= PHOTO_WAKE_MS && !coverHeld) snooze_wake();
+      break;
   }
 }
 
@@ -106,7 +122,6 @@ void snooze_begin() {
   logoDsc.header.stride = LOGO_W * 2;
   logoDsc.data_size = sizeof(logo_rgb565);
   logoDsc.data = reinterpret_cast<const uint8_t*>(logo_rgb565);
-  bool photo = false;
 #ifdef HAS_SLEEP_PHOTO
   photo = showsPhoto();
   if (photo) {

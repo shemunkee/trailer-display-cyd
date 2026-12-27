@@ -87,8 +87,11 @@ static void jumpToAlarms() {
 static void showPageAfterWaking(const VictronData& d) {
   bool active = false;
   for (const AlarmEntry& a : d.alarms) active |= a.used;
-  if (active) jumpToAlarms();
-  else if (jumpedToAlarms && current == Page::Alarms) nav_show(beforeAlarms);
+  if (active) {
+    snooze_wake();  // an alarm goes before the photo
+    jumpToAlarms();
+  }
+  if (!active && jumpedToAlarms && current == Page::Alarms) nav_show(beforeAlarms);
   if (!active) jumpedToAlarms = false;
 }
 
