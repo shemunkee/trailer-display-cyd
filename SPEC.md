@@ -288,6 +288,8 @@ All settings saved in NVS.
   * Files are owner only, and comments and other keys are kept. The page is served only to this computer and needs a random key made at each start. Opening the app closes a copy left open earlier (or shows it, if it's setting up a display), since two would both use the display; that needs a private file with its address and key in the Mac's temporary folder. A USB glitch is retried twice. Quit also closes the app's own Terminal window; after a crash it stays open so the error can be read. **It shows saved passwords and tokens in full (decision 2026-12-27, Sabrina: a wrong WiFi password couldn't be spotted).** Those fields aren't password fields, so browsers don't offer to save (and sync) them. The board's chip must match the software, and its MAC is checked again before writing.
   * **What goes online:** Test VRM login sends the VRM token to Victron when pressed. Finding a display asks GitHub for the latest release's version number, and sends no details. PlatformIO may download build tools; it is never given the config, and its usage reports are off.
   * A new board type needs a row in `MODELS` in `tools/setup_app.py`; its partition layout check (`our_layout`) is the CYD's today.
+  * **Config already on the display (Sabrina, 2026-12-27):** the app compares the display's saved setup values with every saved config, all fields. On an exact match, Next skips the Config screen and the last screen asks whether to keep it: Keep it (changes nothing, or only updates the software if the app has a newer one), Change the config, or Reinstall the software. No match goes to the Config screen as before.
+  * **Version:** shown as the version plus "up to date" or "needs update", compared with GitHub's latest release. If the app can't install that release itself, it says how to update from the display, and to reinstall the software first if that fails.
 
 ### 6.10 Snooze and logo
 
@@ -330,7 +332,6 @@ Follows the Tanks mockup: one card per LPG tank, side by side.
 
 ## 8. Later (don't build yet)
 
-* Display Setup: make the software line on the Display screen clearer (Sabrina, 2026-12-27). It now says "Software 1.0.4. 1.0.5 is on GitHub; the display gets it over WiFi by itself". Say in plain words what is installed, that a newer version is out, and what the user needs to do, if anything. It must not promise the WiFi update to a display with the old signing key, which refuses it (6.9).
 * Control functions (Quattro mode, input current limit), with confirm dialogs, off by default
 * Temperature screens (tanks were built in 1.0.4, see 6.12)
 * Battery power and charging
@@ -485,3 +486,4 @@ Follows the Tanks mockup: one card per LPG tank, side by side.
 | 2026-12-27 | Design only: the Overview's Quattro tile becomes DC Loads, with a DC loads screen opened by tapping it (6.3, 6.3.1), in the 320x240 mockups, both 800x480 Overviews and `design/seasonal_demo.html`. Quattro state stays on the AC screen. Path `system/0/Dc/System/Power` to be verified on the Cerbo (5.5). No firmware change. |
 | 2026-12-27 | DC Loads built (6.3, 6.3.1), firmware 1.0.5: tile in place of the Quattro tile, its own screen when tapped, one more path (5.5). Checked in the Mac simulator; not yet on a board, and the path isn't verified on the Cerbo. 1.0.5 also carries the cloud login fix of 2026-12-25. |
 | 2026-12-27 | Fixed two memory bugs, both seen on Sabrina's display with a logging build: opening Tanks froze the display (6.2), and every update check failed (5.7). Goes out as 1.0.6. Displays on 1.0.4 or 1.0.5 can't fetch it over WiFi and need it once over USB. Confirmed on Sabrina's display: Tanks opens with both tanks, and the update check reaches GitHub ("up to date"). Installing over WiFi still to be tested. |
+| 2026-12-27 | Display Setup: recognizes a config that's already on the display and skips choosing one; says "up to date" or "needs update" (6.9). Tested with pretend displays only. No firmware change. |

@@ -67,6 +67,18 @@ def list_displays():
     return out
 
 
+def matching(saved):
+    """The saved configs that hold exactly what's on the display."""
+    out = []
+    for path in sorted(usb.CONF_DIR.glob("*.conf")) if saved else []:
+        try:
+            if usb.check_values(usb.load_conf(path.stem)[0]) == saved:
+                out.append(path.stem)
+        except usb.SetupError:
+            pass  # the list shows what's wrong with it
+    return out
+
+
 def quote(value):
     if len(value.splitlines()) > 1 or "\0" in value or value.endswith(("\n", "\r")):
         raise usb.SetupError("A value has a line break in it. Paste it again without one.")
@@ -275,11 +287,12 @@ def look_at_board(make_board=usb.Board, start=read_start):
             ready = board.chip in {model["chip"] for model in MODELS}  # is there software for it yet?
             info = {"mac": board.mac, "port": board.port, "label": CHIPS[board.chip], "ready": ready,
                     "software": ready and our_layout(table), "name": "", "calibrated": False, "screen": None,
-                    "version": None, "ours": from_version_h("FW_VERSION"), "published": None, "current": False}
+                    "saved": None, "version": None, "ours": from_version_h("FW_VERSION"), "published": None, "current": False}
             if info["software"]:
                 offset, size = usb.find_nvs(table)
                 items = usb.parse_nvs(flash[offset - 0x8000:offset - 0x8000 + size])
-                info.update(name=usb.saved_name(items), calibrated=usb.has_calibration(items))
+                info.update(name=usb.saved_name(items), calibrated=usb.has_calibration(items),
+                            saved=usb.saved_values(items))
                 restarted = True  # reading the start log restarts the display
                 info["screen"], info["version"] = start(board)
         finally:
@@ -332,13 +345,15 @@ class Job:
     def __init__(self):
         self.lock = threading.Lock()  # held while anything uses the USB port
         self.state = {"running": False}
+        self.saved = None  # the setup values on the display last looked at
 
     def progress(self, step, percent=None):
         print(step if percent is None else f"{step}: {percent}%")
         self.state = {"running": True, "step": step, "percent": percent}
 
-    def start(self, profile, mac, port, install, model):
-        values = usb.check_values(usb.load_conf(profile)[0])
+    def start(self, profile, mac, port, install, load, model):
+        """load=False leaves the config on the display as it is."""
+        values = usb.check_values(usb.load_conf(profile)[0]) if load else None
         if not self.lock.acquire(blocking=False):
             raise usb.SetupError("The display is busy. Wait for it to finish.")
         self.progress("Starting")
@@ -358,9 +373,11 @@ class Job:
                     if install:
                         self.progress("Building the software (the first time takes several minutes)")
                         installer(model["id"], port, self.progress)
-                    self.progress("Loading the details")
-                    if not usb.update_board(board, values, confirm=lambda _: "y" if board.mac == mac else "n"):
+                    if values:
+                        self.progress("Loading the details")
+                    if values and not usb.update_board(board, values, confirm=lambda _: "y" if board.mac == mac else "n"):
                         raise usb.SetupError("A different display is plugged in now. Nothing was loaded.")
+                    self.saved = values or self.saved
                 finally:
                     release(board)
                 found = start(board)[0] if install else None
@@ -431,31 +448,37 @@ def do_board(server, body):
     if not server.job.lock.acquire(blocking=False):
         raise usb.SetupError("The display is busy. Wait for it to finish.")
     try:
+        server.job.saved = None
         with ThreadPoolExecutor(1) as pool:  # asks GitHub while the display is being read
             published = pool.submit(published_version)
             info = look_at_board()
             info["published"] = published.result()
         info["current"] = info["software"] and up_to_date(info["version"], info["published"], info["ours"])
-        return info
+        server.job.saved = info.pop("saved")
+        return {**info, "matches": matching(server.job.saved)}
     finally:
         server.job.lock.release()
+
+
+def configs(server):
+    return {"displays": list_displays(), "matches": matching(server.job.saved)}
 
 
 def do_save(server, body):
     form = body.get("values")
     profile = save_display(str(body.get("profile") or ""), form if isinstance(form, dict) else {})
-    return {"profile": profile, "displays": list_displays()}
+    return {"profile": profile, **configs(server)}
 
 
 def do_browse(server, body):
     source = pick_file()
     profile = import_config(source) if source else None
-    return {"profile": profile, "displays": list_displays()}
+    return {"profile": profile, **configs(server)}
 
 
 def do_setup(server, body):
     server.job.start(str(body.get("profile") or ""), str(body.get("mac")), str(body.get("port")),
-                     body.get("install") is not False, find_model(body.get("model")))
+                     body.get("install") is not False, body.get("load") is not False, find_model(body.get("model")))
     return {}
 
 
@@ -467,7 +490,7 @@ def do_quit(server, body):
 
 
 ACTIONS = {
-    "/displays": lambda server, body: {"displays": list_displays()},
+    "/displays": lambda server, body: configs(server),
     "/save": do_save,
     "/browse": do_browse,
     "/test-vrm": lambda server, body: {"message": test_vrm(str(body.get("profile") or ""))},
