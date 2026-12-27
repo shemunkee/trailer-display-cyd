@@ -24,7 +24,6 @@
 using namespace theme;
 
 static constexpr uint32_t UPDATE_MS = 500;
-static constexpr uint32_t STALE_MS = 30000;  // SPEC 5.6
 static constexpr int PAGE_COUNT = (int)Page::Count;
 static constexpr int BUTTON_COUNT = (int)Page::DcLoads;  // the pages before it have a button
 
@@ -37,8 +36,7 @@ struct NavButton {
 static lv_obj_t* pages[PAGE_COUNT];
 static NavButton buttons[BUTTON_COUNT];
 static lv_obj_t* alarmDot;
-static lv_obj_t* staleMarker;  // NO CONNECTION / STALE / NO DATA, top right on data screens
-static const char* staleText = nullptr;
+static lv_obj_t* dataStatus;  // where the data comes from and how old it is, top right on data screens
 static lv_image_dsc_t iconDsc[BUTTON_COUNT];
 static Page current = Page::Overview;
 static lv_timer_t* updateTimer;
@@ -54,18 +52,14 @@ static uint32_t alarmSerialSeen = 0;  // newest device alarm we've already jumpe
 // Every screen but Settings shows data, so greys out when it's stale (SPEC 5.6)
 static bool isDataPage(Page p) { return p != Page::Settings; }
 
-static void showMarker() {
-  if (staleText && isDataPage(current)) {
-    if (strcmp(lv_label_get_text(staleMarker), staleText)) lv_label_set_text(staleMarker, staleText);
-    lv_obj_remove_flag(staleMarker, LV_OBJ_FLAG_HIDDEN);
-  } else {
-    lv_obj_add_flag(staleMarker, LV_OBJ_FLAG_HIDDEN);
-  }
+static void showDataStatus() {
+  if (isDataPage(current)) lv_obj_remove_flag(dataStatus, LV_OBJ_FLAG_HIDDEN);
+  else lv_obj_add_flag(dataStatus, LV_OBJ_FLAG_HIDDEN);
 }
 
 void nav_show(Page p) {
   current = p;
-  showMarker();
+  showDataStatus();
   for (int i = 0; i < PAGE_COUNT; i++) {
     if (i == (int)p) lv_obj_remove_flag(pages[i], LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(pages[i], LV_OBJ_FLAG_HIDDEN);
@@ -182,17 +176,48 @@ static void buildBar(lv_obj_t* scr) {
   lv_obj_add_flag(alarmDot, LV_OBJ_FLAG_HIDDEN);
 }
 
+// "just now", "15s ago", "12m ago", "2h 05m ago", "3d 4h ago"
+static void fmtAgo(char* buf, size_t len, uint32_t ms) {
+  uint32_t sec = (millis() - ms) / 1000, mins = sec / 60;
+  if (sec < 10) snprintf(buf, len, "just now");
+  else if (mins < 1) snprintf(buf, len, "%lus ago", (unsigned long)sec);
+  else if (mins < 60) snprintf(buf, len, "%lum ago", (unsigned long)mins);
+  else if (mins < 24 * 60) snprintf(buf, len, "%luh %02lum ago", (unsigned long)(mins / 60), (unsigned long)(mins % 60));
+  else snprintf(buf, len, "%lud %luh ago", (unsigned long)(mins / 1440), (unsigned long)(mins % 1440 / 60));
+}
+
 // Whole-system freshness (SPEC 5.6): the Cerbo only sends a value when it
 // changes, so a steady group (shore at 0 W, Quattro state) goes quiet while
-// still correct. Data counts as fresh while the link is up and anything at all
-// arrived in the last 30 s; battery voltage and current change every second or two.
-static const char* staleState(const VictronData& d) {
-  LinkStatus ls = mqtt_link_status();
-  bool linked = ls.state == LinkState::Live || ls.state == LinkState::Loading;
-  if (!linked) return mqtt_link_waking() ? "CONNECTING" : "NO CONNECTION";
-  if (!d.lastMessageMs) return ls.state == LinkState::Live ? "NO DATA" : nullptr;
-  if (millis() - d.lastMessageMs > STALE_MS) return "STALE";
-  return nullptr;
+// still correct. Data counts as live once the Cerbo has answered in full and while
+// anything at all arrived in the last 30 s; battery voltage and current change
+// every second or two. Returns nullptr when live, otherwise what's wrong.
+static const char* problem(const LinkStatus& ls) {
+  switch (ls.state) {
+    case LinkState::Live: return ls.silent ? "TRAILER OFFLINE" : nullptr;
+    case LinkState::Loading:
+      if (!ls.silent) return "CONNECTING";
+      return ls.mode == LinkMode::Cloud ? "TRAILER OFFLINE" : "NO DATA FROM CERBO";
+    default: break;
+  }
+  if (mqtt_link_waking()) return "CONNECTING";
+  switch (ls.state) {
+    case LinkState::NoNetwork:
+    case LinkState::NetworkMissing:
+    case LinkState::JoinFailed: return "NO WIFI";
+    default: return "NO CONNECTION";
+  }
+}
+
+// Updates the line at the top right; true if the values below it are live
+static bool updateDataStatus(const LinkStatus& ls) {
+  const char* what = problem(ls);
+  char ago[24] = "no data yet", text[56];
+  if (ls.lastDataMs) fmtAgo(ago, sizeof(ago), ls.lastDataMs);
+  if (what) snprintf(text, sizeof(text), "%s " LV_SYMBOL_BULLET " %s", what, ago);
+  else snprintf(text, sizeof(text), "%s " LV_SYMBOL_BULLET " Updated %s", ls.mode == LinkMode::Cloud ? "VRM" : "CERBO", ago);
+  ui_set_text(dataStatus, text);
+  ui_set_color(dataStatus, what ? WARN : MUTED);
+  return !what;
 }
 
 static void onUpdate(lv_timer_t*) {
@@ -201,12 +226,11 @@ static void onUpdate(lv_timer_t*) {
     return;
   }
   bool waking = mqtt_link_waking();
-  LinkState link = mqtt_link_status().state;
+  LinkStatus link = mqtt_link_status();
   VictronData d;
   victron_data_get(d);
-  staleText = staleState(d);
-  showMarker();
-  ui_set_dim(staleText != nullptr);
+  bool live = updateDataStatus(link);  // before dimming, so it keeps its color
+  ui_set_dim(!live);
   overview_screen_update(d);
   dc_loads_screen_update(d);
   battery_screen_update(d);
@@ -230,7 +254,7 @@ static void onUpdate(lv_timer_t*) {
     Serial.println("Alarms: new device alarm, showing Alarms");
     snooze_wake();
     jumpToAlarms();
-  } else if (alarmCheckDue && !waking && link == LinkState::Live) {
+  } else if (alarmCheckDue && !waking && live) {
     alarmCheckDue = false;
     showPageAfterWaking(d);
   }
@@ -255,10 +279,8 @@ void nav_begin() {
 
   buildBar(scr);
   // In the top padding, so it covers nothing; on the screen so it isn't dimmed
-  staleMarker = ui_text(scr, "", &lv_font_montserrat_10, WARN);
-  lv_obj_set_style_text_letter_space(staleMarker, 1, 0);
-  lv_obj_align(staleMarker, LV_ALIGN_TOP_RIGHT, -PAD, 0);
-  lv_obj_add_flag(staleMarker, LV_OBJ_FLAG_HIDDEN);
+  dataStatus = ui_text(scr, "", &lv_font_montserrat_10, MUTED);
+  lv_obj_align(dataStatus, LV_ALIGN_TOP_RIGHT, -PAD, 0);
   update_ui_create(scr);
   nav_show(Page::Overview);
   onUpdate(nullptr);

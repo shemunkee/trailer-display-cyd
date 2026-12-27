@@ -97,7 +97,7 @@ void update_ui_confirm() {
 static void onMarker(lv_event_t*) { update_ui_confirm(); }
 
 void update_ui_create(lv_obj_t* scr) {
-  // In the top padding like the STALE marker, but on the left
+  // In the top padding like the data status, but on the left
   marker = ui_text(scr, "UPDATE", &lv_font_montserrat_10, AC);
   lv_obj_set_style_text_letter_space(marker, 1, 0);
   lv_obj_align(marker, LV_ALIGN_TOP_LEFT, PAD, 0);

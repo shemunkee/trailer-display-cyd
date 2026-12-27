@@ -58,7 +58,6 @@ struct TankData {
 struct VictronData {
   // Battery
   float soc = NAN, battVolts = NAN, battAmps = NAN, battWatts = NAN;
-  float timeToGoSec = NAN;  // null while charging
   float consumedAh = NAN;
   // Solar
   float pvWatts = NAN;
@@ -78,7 +77,6 @@ struct VictronData {
   AlarmEntry alarms[MAX_ALARMS];
   uint32_t alarmSerial = 0;  // last serial handed out: grows on every new or worse alarm
 
-  uint32_t lastMessageMs = 0;            // millis() of the last message of any kind, 0 = never (SPEC 5.6)
 };
 
 // Net task: path is relative to N/<portalId>/; payload is {"value": ...} or empty

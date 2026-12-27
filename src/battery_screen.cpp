@@ -13,7 +13,7 @@ static constexpr int CARD_W = 100;
 static constexpr int CONTENT_H = 176;
 
 static lv_obj_t *socValue, *socBar, *stateLabel;
-static lv_obj_t *volts, *amps, *watts, *timeToGo, *consumed;
+static lv_obj_t *volts, *amps, *watts, *consumed;
 
 void battery_screen_create(lv_obj_t* page) {
   lv_obj_t* card = ui_card(page, 0, 0, CARD_W, CONTENT_H);
@@ -37,7 +37,6 @@ void battery_screen_create(lv_obj_t* page) {
   volts = ui_row(rows, "Voltage");
   amps = ui_row(rows, "Current");
   watts = ui_row(rows, "Power");
-  timeToGo = ui_row(rows, "Time to go");
   consumed = ui_row(rows, "Consumed", true);
 }
 
@@ -78,18 +77,6 @@ void battery_screen_update(const VictronData& d) {
   ui_fmt_watts(buf, sizeof(buf), d.battWatts, true);
   ui_set_text(watts, buf);
   ui_set_color(watts, charging ? CHARGE : TEXT);
-
-  // Always the Cerbo's own figure, charging or not (SPEC 6.4)
-  if (isnan(d.timeToGoSec)) {
-    ui_set_text(timeToGo, "--");
-    ui_set_color(timeToGo, TEXT);
-  } else {
-    long mins = (long)(d.timeToGoSec / 60);
-    if (mins >= 100 * 60) snprintf(buf, sizeof(buf), "99h+");
-    else snprintf(buf, sizeof(buf), "%ldh %02ldm", mins / 60, mins % 60);
-    ui_set_text(timeToGo, buf);
-    ui_set_color(timeToGo, TEXT);
-  }
 
   if (isnan(d.consumedAh)) ui_set_text(consumed, "--");
   else {

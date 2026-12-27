@@ -34,6 +34,9 @@ struct LinkStatus {
   uint32_t lastKeepaliveMs = 0;
   uint32_t messages = 0;
   uint16_t pathsSeen = 0, pathsTotal = 0;
+  // Being connected to VRM doesn't mean the trailer is (SPEC 5.6)
+  uint32_t lastDataMs = 0;  // millis() of the last live value from the Cerbo, 0 = none since start
+  bool silent = false;      // connected, but the Cerbo has sent nothing for 30 s
 };
 
 void mqtt_link_begin();  // starts the network task

@@ -95,6 +95,7 @@ Match MPPTs by their `CustomName` (Driver, Passenger), never by device instance 
 
 1. On boot, join the WiFi (scan for it, try to join for up to about 15s), then try local mode: look up the Cerbo address (mDNS for `.local` names, 2s) and connect to its broker
 2. If local fails, try cloud mode over the same WiFi, without rejoining. Losing the connection starts a new attempt; the WiFi is only rejoined if it dropped.
+   * **Later attempts start with whichever worked last (Sabrina, 2026-12-27),** then the other. With the Cerbo's MQTT off, this saves the time spent looking for it at every wake. After a restart the Cerbo is first again. A display that's on cloud and always sleeps within 2 minutes doesn't notice that a direct Cerbo connection has become possible until it's on for 2 minutes or restarted.
 3. While in cloud mode, every 2 minutes check whether the Cerbo's broker answers (look up the address, open and close a connection to the port, up to 3s), without dropping the cloud connection. If it answers, switch to local. If it answers but local then fails (it falls back to cloud), the wait doubles each time, up to 30 minutes, so a Cerbo that refuses our login doesn't keep knocking cloud offline. A working local connection resets it to 2 minutes.
    * After VRM refuses the login (4 or 5), cloud is tried again only every 5 minutes. The Cerbo is still tried at the usual pace.
 4. If neither works, show the last known values greyed out with a "No connection" status, and keep retrying (built with item 11, see 5.6)
@@ -119,7 +120,6 @@ These paths are my best understanding of Venus OS. **Verify every one against th
 |---|---|
 | Battery SOC | `system/0/Dc/Battery/Soc` |
 | Battery voltage, current, power | `system/0/Dc/Battery/Voltage`, `/Current`, `/Power` |
-| Time to go | `system/0/Dc/Battery/TimeToGo` (seconds; may be null while charging) |
 | Consumed Ah | `battery/<inst>/ConsumedAmphours` |
 | Total solar | `system/0/Dc/Pv/Power` |
 | MPPT name | `solarcharger/<inst>/CustomName` |
@@ -148,10 +148,14 @@ These paths are my best understanding of Venus OS. **Verify every one against th
 ### 5.6 Stale data
 
 * Never show frozen numbers as if they're live
-* **Decision (2026-11-22, for now):** freshness is judged for the whole system, not per group. Data is fresh while the link is up (loading or live) and any message arrived in the last 30s. Otherwise every data screen (Overview, Battery, Solar, AC, Tanks, Alarms) keeps the last known values but shows them in grey, with an amber marker top right:
-  * `NO CONNECTION`: the link is down or reconnecting (`CONNECTING` for the first try after starting or waking)
-  * `STALE`: connected, but nothing arrived for 30s
-  * `NO DATA`: connected and live, but nothing has ever arrived (for example a wrong portal ID)
+* **Decision (2026-11-22):** freshness is judged for the whole system, not per group. Data is live once the Cerbo has answered in full after connecting (`full_publish_completed`) and while any message arrived in the last 30s. Otherwise every data screen (Overview, Battery, Solar, AC, Tanks, Alarms) keeps the last known values but shows them in grey.
+* **Data status line (Sabrina, 2026-12-27):** always at the top right of the data screens, so it's clear where the data comes from and how old it is, because being connected to VRM doesn't mean the trailer is. The age is since the last live value from the Cerbo and keeps counting through sleep. Muted when live, amber otherwise:
+  * `VRM • Updated just now` (under 10s, then `15s ago`), or `CERBO • ...` when connected directly
+  * `TRAILER OFFLINE • 12m ago`: VRM answers, but the Cerbo has sent nothing for 30s. `NO DATA FROM CERBO` when connected directly.
+  * `NO WIFI • ...`: the display can't find or join its WiFi. `NO CONNECTION • ...`: on WiFi, but neither the Cerbo nor VRM answers.
+  * `CONNECTING • ...`: first try after starting or waking, or waiting for the full answer
+  * `no data yet` instead of an age when nothing has arrived since the display started
+* While the trailer is offline the display asks for everything again every 30s, so all values refresh when it comes back, not only the changed ones.
 * Why not per group, as first planned (grey a group after 30s without an update): the Cerbo only publishes a value when it changes, and the keepalive suppresses republishing (5.4). Steady groups such as shore at 0 W, the Quattro state, or solar at night would go grey while still correct. Battery voltage and current change every second or two, so silence across the whole system means data really stopped. (To confirm in item 5.)
 * Rejected alternative: keep the per-group rule and send a full keepalive (no `suppress-republish`) every 30s so everything is resent. It works, but each one republishes every value the Cerbo has, which in cloud mode goes over the trailer's internet every 30s.
 * Per-group update times are still kept in the data layer (`updatedMs`: battery, solar, AC, Quattro, tanks), in case we revisit this. Tanks have their own group, and the Tanks screen and Overview strip grey out with the rest.
@@ -218,10 +222,10 @@ Built in 1.0.5. One card with just the label "DC LOADS" and the watts, in the ti
 
 ### 6.4 Battery
 
-SOC card on the left (big %, bar, Charging/Discharging), rows on the right: Voltage, Current, Power, Time to go, Consumed Ah.
+SOC card on the left (big %, bar, Charging/Discharging), rows on the right: Voltage, Current, Power, Consumed Ah. (Time to go was removed 2026-12-27 at Sabrina's request: the Cerbo sends none while charging.)
 
 * SOC is 36px; the bar and SOC follow the Overview ring colors (green charging, amber at or below low SOC). "Idle" at exactly 0 W.
-* Current and power show a sign and turn green while charging. Time to go is shown as `5h 12m`, `99h+` past 100 hours, `--` when the Cerbo sends none. It shows whatever the Cerbo sends, also while charging (Sabrina, 2026-12-27; it used to say "Charging" then).
+* Current and power show a sign and turn green while charging.
 
 ### 6.5 Solar
 
@@ -295,7 +299,7 @@ All settings saved in NVS.
 
 * After the snooze time with no touch: flash the logo for 1s, then backlight off
 * **Screen off means everything off (Sabrina, 2026-12-27, to save energy; was: WiFi and MQTT stay connected):** MQTT closes, a due update check runs (5.7), then the WiFi goes off. Nothing is drawn or received until a tap. So a new alarm doesn't wake the screen; it shows at the next wake.
-* Any tap wakes it on the page that was open and reconnects, straight to the last access point first (a full scan only if that fails). Until live data arrives the old values are grey with `CONNECTING` (at most 30s, then `NO CONNECTION`), and the snooze time only starts once it has.
+* Any tap wakes it on the page that was open and reconnects, straight to the last access point first (a full scan only if that fails). Until live data arrives the old values are grey with `CONNECTING` (at most 30s, then the reason, 5.6), and the snooze time only starts once it has.
 * Once live data is in: if a device alarm or warning is active it opens Alarms, once per wake. If Alarms was only open because it opened by itself and nothing is active any more, it goes back to the page before it. Low SOC doesn't open Alarms.
 * After each reconnect, values, devices and alarms missing from the Cerbo's full publish are dropped, so old ones can't pass for live.
 * A tap during the logo cancels the snooze.
@@ -490,4 +494,4 @@ Follows the Tanks mockup: one card per LPG tank, side by side.
 | 2026-12-27 | DC Loads built (6.3, 6.3.1), firmware 1.0.5: tile in place of the Quattro tile, its own screen when tapped, one more path (5.5). Checked in the Mac simulator; not yet on a board, and the path isn't verified on the Cerbo. 1.0.5 also carries the cloud login fix of 2026-12-25. |
 | 2026-12-27 | Fixed two memory bugs, both seen on Sabrina's display with a logging build: opening Tanks froze the display (6.2), and every update check failed (5.7). Goes out as 1.0.6. Displays on 1.0.4 or 1.0.5 can't fetch it over WiFi and need it once over USB. Confirmed on Sabrina's display: Tanks opens with both tanks, and the update check reaches GitHub ("up to date"). Installing over WiFi still to be tested. |
 | 2026-12-27 | Display Setup: recognizes a config that's already on the display and skips choosing one; says "up to date" or "needs update" (6.9). Tested with pretend displays only. No firmware change. |
-| 2026-12-27 | 1.0.7: WiFi and data link off while the screen is off; Alarms or the last page on waking (6.10, 6.11); update check before sleeping only (5.7); Time to go also while charging (6.4). Tested in the simulator and with a pretend WiFi and Cerbo, not yet on a board. |
+| 2026-12-27 | 1.0.7: WiFi and data link off while the screen is off; Alarms or the last page on waking (6.10, 6.11); update check before sleeping only (5.7); Time to go removed (6.4); data status line with age (5.6); reconnects start with whichever of Cerbo and VRM worked last (5.3). Tested in the simulator and with a pretend WiFi and Cerbo, not yet on a board. |

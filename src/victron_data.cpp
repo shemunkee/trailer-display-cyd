@@ -138,22 +138,15 @@ void victron_data_on_message(const char* path, const uint8_t* payload, unsigned 
   char service[16];
   int inst;
   const char* rest;
-  if (!split(path, service, sizeof(service), inst, rest)) {
-    portENTER_CRITICAL(&mux);
-    data.lastMessageMs = millis() | 1;
-    portEXIT_CRITICAL(&mux);
-    return;
-  }
+  if (!split(path, service, sizeof(service), inst, rest)) return;
 
   int group = -1;
   portENTER_CRITICAL(&mux);
-  data.lastMessageMs = millis() | 1;
   if (!strcmp(service, "system")) {
     if (!strcmp(rest, "Dc/Battery/Soc")) setNum(data.soc, v), group = GROUP_BATTERY;
     else if (!strcmp(rest, "Dc/Battery/Voltage")) setNum(data.battVolts, v), group = GROUP_BATTERY;
     else if (!strcmp(rest, "Dc/Battery/Current")) setNum(data.battAmps, v), group = GROUP_BATTERY;
     else if (!strcmp(rest, "Dc/Battery/Power")) setNum(data.battWatts, v), group = GROUP_BATTERY;
-    else if (!strcmp(rest, "Dc/Battery/TimeToGo")) setNum(data.timeToGoSec, v), group = GROUP_BATTERY;
     else if (!strcmp(rest, "Dc/Pv/Power")) setPower(data.pvWatts, v), group = GROUP_SOLAR;
     else if (!strcmp(rest, "Ac/ActiveIn/Source")) setCode(data.acSource, v), group = GROUP_AC;
     else if (!strcmp(rest, "Ac/Grid/L1/Power")) setNum(data.gridWatts, v), group = GROUP_AC;

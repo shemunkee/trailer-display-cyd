@@ -19,6 +19,7 @@ static constexpr uint32_t DISCOVERY_MS = 10000;
 static constexpr uint32_t MDNS_TIMEOUT_MS = 2000;   // venus.local lookup
 static constexpr int32_t PROBE_TIMEOUT_MS = 3000;   // is the Cerbo broker answering?
 static constexpr uint32_t KEEPALIVE_MS = 30000;       // broker timeout is 60 s
+static constexpr uint32_t SILENT_MS = 30000;         // SPEC 5.6
 static constexpr uint32_t RETRY_MIN_MS = 5000;
 static constexpr uint32_t RETRY_MAX_MS = 60000;
 static constexpr uint32_t REJECTED_WAIT_MS = 5 * 60000;  // cloud only, after VRM refuses the login (SPEC 5.3)
@@ -34,7 +35,6 @@ static const char* const PATHS[] = {
     "system/0/Dc/Battery/Voltage",
     "system/0/Dc/Battery/Current",
     "system/0/Dc/Battery/Power",
-    "system/0/Dc/Battery/TimeToGo",
     "battery/+/ConsumedAmphours",
     "system/0/Dc/Pv/Power",
     "solarcharger/+/CustomName",
@@ -75,6 +75,7 @@ static LinkStatus status;
 static bool seen[PATH_COUNT];
 
 static LinkMode mode = LinkMode::None;
+static LinkMode lastGood = LinkMode::Local;  // what worked last is tried first; the Cerbo directly after a start
 static String portalId;     // the one in use this session
 static String discoveredId;
 static String cloudHost;
@@ -88,6 +89,7 @@ static IPAddress cerboIp;
 static int32_t lastChannel = 0;  // where the WiFi was last joined, 0 = not yet
 static uint8_t lastBssid[6];
 static uint32_t subscribedAt = 0;
+static uint32_t heardAt = 0;  // last message of any kind, or when we subscribed
 static bool firstPublish = false;  // the full publish after subscribing hasn't finished yet
 
 // Set by the UI task, read by the network task
@@ -134,7 +136,12 @@ void mqtt_link_status_text(char* buf, size_t len) {
       break;
     case LinkState::FindingPortal: snprintf(buf, len, "Finding portal ID"); break;
     case LinkState::NoPortal: snprintf(buf, len, "Portal ID missing in setup"); break;
-    case LinkState::Loading: snprintf(buf, len, "Loading, %u/%u paths", s.pathsSeen, s.pathsTotal); break;
+    case LinkState::Loading:
+      if (s.silent) {
+        snprintf(buf, len, cloud ? "VRM is on, trailer offline" : "Cerbo sends no data");
+        break;
+      }
+      snprintf(buf, len, "Loading, %u/%u paths", s.pathsSeen, s.pathsTotal); break;
     case LinkState::Live: snprintf(buf, len, "Live, %u/%u paths", s.pathsSeen, s.pathsTotal); break;
   }
 }
@@ -229,6 +236,46 @@ static void reportUnseen(bool afterFullPublish) {
   lastUnseenReport = millis();
 }
 
+static void setSilent(bool on) {
+  xSemaphoreTake(lock, portMAX_DELAY);
+  status.silent = on;
+  xSemaphoreGive(lock);
+}
+
+// Ask the Cerbo for everything. Values only count as live once it has answered in full
+// (full_publish_completed), so anything old the broker still holds doesn't.
+static void requestAll() {
+  memset(seen, 0, sizeof(seen));
+  subscribedAt = millis();
+  firstPublish = true;
+  xSemaphoreTake(lock, portMAX_DELAY);
+  status.pathsSeen = 0;
+  status.pathsTotal = PATH_COUNT;
+  xSemaphoreGive(lock);
+  setState(LinkState::Loading);
+  sendKeepalive(true);
+}
+
+static void noteLiveData() {
+  xSemaphoreTake(lock, portMAX_DELAY);
+  status.lastDataMs = millis() | 1;
+  status.silent = false;
+  xSemaphoreGive(lock);
+}
+
+// Connected but nothing arriving: the trailer is offline. Keep asking for everything, so
+// all values refresh, not just the changed ones, once it's back.
+static void keepAlive() {
+  if (!status.silent && millis() - heardAt > SILENT_MS) {  // only this task writes it
+    Serial.printf("%s: connected, but no data from the Cerbo\n", mode == LinkMode::Cloud ? "Cloud" : "Local");
+    setSilent(true);
+    waking = false;
+  }
+  if (millis() - lastKeepalive <= KEEPALIVE_MS) return;
+  if (status.silent || firstPublish) requestAll();
+  else sendKeepalive(false);
+}
+
 // After the first full publish: whatever wasn't in it is gone from the Cerbo, so an
 // old value (or alarm) from before the WiFi was off can't pass for a live one
 static void forgetMissing() {
@@ -246,6 +293,7 @@ static void forgetMissing() {
 
 static void onMessage(char* topicRaw, byte* payload, unsigned int len) {
   String topic(topicRaw);
+  heardAt = millis();
   xSemaphoreTake(lock, portMAX_DELAY);
   status.messages++;
   xSemaphoreGive(lock);
@@ -265,6 +313,7 @@ static void onMessage(char* topicRaw, byte* payload, unsigned int len) {
   if (path == "full_publish_completed") {
     if (firstPublish) forgetMissing();
     firstPublish = false;
+    noteLiveData();
     setState(LinkState::Live);
     Serial.println("MQTT: full publish completed");
     reportUnseen(true);
@@ -272,6 +321,7 @@ static void onMessage(char* topicRaw, byte* payload, unsigned int len) {
   }
 
   victron_data_on_message(path.c_str(), payload, len);
+  if (!firstPublish) noteLiveData();
 
   for (int i = 0; i < PATH_COUNT; i++) {
     if (seen[i] || !matches(PATHS[i], path.c_str())) continue;
@@ -465,16 +515,17 @@ static bool findPortal() {
   return true;
 }
 
-// One attempt (SPEC 5.3): join the WiFi, try the Cerbo directly, else VRM over the same WiFi.
-// Gives up between steps when the screen goes off.
-static bool connectOnce() {
-  if (!ensureWifi() || asleep) return false;
+static bool tryLocal() {
   if (connectLocal() && findPortal()) {
     localFailStreak = 0;
+    lastGood = LinkMode::Local;
     return true;
   }
   mqtt.disconnect();
-  if (asleep) return false;
+  return false;
+}
+
+static bool tryCloud() {
   if (!cloudConfigured()) {
     Serial.println("Cloud: not set up (VRM portal ID, email or token missing), no fallback");
     return false;  // keeps the local failure as the status
@@ -487,25 +538,34 @@ static bool connectOnce() {
   if (connectCloud()) {
     portalId = cfg.portalId;
     lastRescan = millis();
+    lastGood = LinkMode::Cloud;
     return true;
   }
   mqtt.disconnect();
   return false;
 }
 
+// One attempt (SPEC 5.3): join the WiFi, then the Cerbo directly and VRM over the same
+// WiFi, starting with whichever worked last. Gives up between steps when the screen goes off.
+static bool connectOnce() {
+  if (!ensureWifi() || asleep) return false;
+  if (lastGood != LinkMode::Cloud) return tryLocal() || (!asleep && tryCloud());
+  if (tryCloud()) return true;
+  LinkStatus why = mqtt_link_status();
+  if (asleep) return false;
+  if (tryLocal()) return true;
+  mode = LinkMode::Cloud;  // both failed: show why VRM did, the one that normally works
+  setState(why.state, why.mqttRc);
+  return false;
+}
+
 static void subscribeAll() {
-  memset(seen, 0, sizeof(seen));
-  subscribedAt = millis();
-  firstPublish = true;
-  xSemaphoreTake(lock, portMAX_DELAY);
-  status.pathsSeen = 0;
-  status.pathsTotal = PATH_COUNT;
-  xSemaphoreGive(lock);
+  heardAt = millis();
+  setSilent(false);
   String base = "N/" + portalId + "/";
   for (int i = 0; i < PATH_COUNT; i++) mqtt.subscribe((base + PATHS[i]).c_str());
   mqtt.subscribe((base + "full_publish_completed").c_str());
-  setState(LinkState::Loading);
-  sendKeepalive(true);
+  requestAll();
   Serial.printf("%s: subscribed to %d paths, keepalive sent\n", mode == LinkMode::Cloud ? "Cloud" : "Local",
                 PATH_COUNT);
   // For bring-up: how close the net task came to its stack limit (TLS is the hungry part)
@@ -530,6 +590,7 @@ static bool shouldSwitchToLocal() {
   if (open) {
     Serial.println("Cloud: Cerbo answers on this WiFi, switching to local");
     if (localFailStreak < 255) localFailStreak++;  // reset to 0 once local works
+    lastGood = LinkMode::Local;                    // so the reconnect tries it first
   }
   return open;
 }
@@ -575,7 +636,7 @@ static void netTask(void*) {
         Serial.printf("Net: live data %u ms after waking\n", (unsigned)(millis() - wakeAt));
         waking = false;
       }
-      if (millis() - lastKeepalive > KEEPALIVE_MS) sendKeepalive(false);
+      keepAlive();
       if (millis() - lastUnseenReport > UNSEEN_REPORT_MS) reportUnseen(false);
       if (shouldSwitchToLocal()) break;
       if (ota_work_due()) break;  // update check or install: needs the memory MQTT's TLS uses
