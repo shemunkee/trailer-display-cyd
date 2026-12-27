@@ -79,11 +79,8 @@ void battery_screen_update(const VictronData& d) {
   ui_set_text(watts, buf);
   ui_set_color(watts, charging ? CHARGE : TEXT);
 
-  // Time to go is null while charging (SPEC 5.5)
-  if (charging) {
-    ui_set_text(timeToGo, "Charging");
-    ui_set_color(timeToGo, MUTED);
-  } else if (isnan(d.timeToGoSec)) {
+  // Always the Cerbo's own figure, charging or not (SPEC 6.4)
+  if (isnan(d.timeToGoSec)) {
     ui_set_text(timeToGo, "--");
     ui_set_color(timeToGo, TEXT);
   } else {

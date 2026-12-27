@@ -37,5 +37,10 @@ struct LinkStatus {
 };
 
 void mqtt_link_begin();  // starts the network task
+// Screen off (SPEC 6.10): closes MQTT, lets a due update check run, then turns the
+// WiFi off until the screen wakes. Both return at once; the network task does it.
+void mqtt_link_sleep();
+void mqtt_link_wake();
+bool mqtt_link_waking();  // first connection after starting or waking still under way (30 s at most)
 LinkStatus mqtt_link_status();
 void mqtt_link_status_text(char* buf, size_t len);  // short, without the mode

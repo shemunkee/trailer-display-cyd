@@ -31,6 +31,7 @@ struct AlarmEntry {
   uint8_t level = 0;         // the higher of the two: 1 warning, 2 alarm
   int code = 0;              // MPPT error code
   uint32_t sinceMs = 0;      // millis() when the display first saw it
+  uint32_t heardMs = 0;      // millis() of its last message
   uint32_t serial = 0;       // bigger = newer; changes when it appears or gets worse
 };
 
@@ -39,6 +40,7 @@ struct MpptData {
   char name[24] = "";  // CustomName; matched by name, never by instance (SPEC 4)
   float power = NAN, pvVolts = NAN, yieldTodayKwh = NAN;
   int state = -1, errorCode = -1;
+  uint32_t heardMs = 0;  // millis() of its last message
 };
 
 // One tank service (SPEC 5.5): tank/<inst>/Level, Remaining, Capacity, CustomName,
@@ -50,6 +52,7 @@ struct TankData {
   float remainingM3 = NAN, capacityM3 = NAN;
   int fluidType = -1;   // FLUID_LPG = 8
   int status = -1;      // 0 OK, 1 Disconnected, 2 Short circuited, 3 Unknown, 4 Configuration error
+  uint32_t heardMs = 0;  // millis() of its last message
 };
 
 struct VictronData {
@@ -80,6 +83,9 @@ struct VictronData {
 
 // Net task: path is relative to N/<portalId>/; payload is {"value": ...} or empty
 void victron_data_on_message(const char* path, const uint8_t* payload, unsigned len);
+
+// Net task: drops the chargers, tanks and alarms not heard from since `ms` (millis())
+void victron_data_forget_before(uint32_t ms);
 
 // UI: a consistent copy of everything
 void victron_data_get(VictronData& out);

@@ -21,7 +21,6 @@
 #define FW_BUILD "unknown"
 #endif
 
-static constexpr uint32_t FIRST_CHECK_MS = 60000;            // after boot, once connected
 static constexpr uint32_t CHECK_EVERY_MS = 24UL * 3600000;   // SPEC 5.7: about once a day
 static constexpr uint32_t RETRY_MS = 6UL * 3600000;          // after a failed check
 static constexpr uint32_t KEEP_AFTER_MS = 60000;             // new version must run this long
@@ -32,8 +31,9 @@ static constexpr size_t SIG_MAX = 160;
 static OtaStatus status;
 static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile bool checkAsked = false, installAsked = false;
-static uint32_t nextCheckMs = FIRST_CHECK_MS;
-static bool keepPending = false;  // running a new version that isn't confirmed yet
+static uint32_t lastCheckMs = 0, checkWaitMs = 0;  // 0 = due, none done since boot
+static bool (*stopWhen)() = nullptr;               // set during an automatic check: the screen woke
+static volatile bool keepPending = false;  // running a new version that isn't confirmed yet
 
 // What the last good check found for this board
 static char binFile[48];
@@ -103,19 +103,21 @@ void ota_request_check() {
   if (enabled()) checkAsked = true;
 }
 
-void ota_request_install(bool quiet) {
+void ota_request_install() {
   OtaState s = ota_status().state;
   if (s != OtaState::Available && s != OtaState::InstallFailed) return;
-  edit([&](OtaStatus& st) { st.quiet = quiet; });
+  edit([&](OtaStatus& st) { st.quiet = false; });
   installAsked = true;
 }
 
 bool ota_work_due() {
   if (!enabled()) return false;
-  return installAsked || checkAsked || (int32_t)(millis() - nextCheckMs) >= 0;
+  return installAsked || checkAsked;
 }
 
 // ---------- helpers ----------
+
+static bool stopped() { return stopWhen && stopWhen(); }
 
 // "1.10.2" > "1.9.9"
 static bool newer(const char* a, const char* b) {
@@ -153,6 +155,10 @@ static bool open(HTTPClient& http, WiFiClientSecure& tls, String url, char* err,
     int first = host == "github.com" ? 0 : 1;
     int code = 0;
     for (int i = 0; i < LIST_COUNT; i++) {
+      if (stopped()) {
+        snprintf(err, errLen, "Stopped");
+        return false;
+      }
       tls.setCACert(LISTS[(first + i) % LIST_COUNT]);
       if (!http.begin(tls, url)) {
         snprintf(err, errLen, "Couldn't start HTTPS");
@@ -198,7 +204,7 @@ static bool fetch(const String& url, uint8_t* buf, size_t cap, size_t& len, char
   auto* s = http.getStreamPtr();
   len = 0;
   uint32_t last = millis();
-  while ((size < 0 || len < (size_t)size) && len < cap && millis() - last < HTTP_TIMEOUT_MS) {
+  while ((size < 0 || len < (size_t)size) && len < cap && millis() - last < HTTP_TIMEOUT_MS && !stopped()) {
     int n = s->available();
     if (n > 0) {
       len += s->readBytes(buf + len, min((size_t)n, cap - len));
@@ -247,6 +253,7 @@ static bool jsonValue(const char* from, const char* end, const char* key, char* 
 // ---------- check ----------
 
 static void check() {
+  OtaStatus before = ota_status();
   setState(OtaState::Checking);
   Serial.printf("OTA: checking for updates (heap %u free, largest block %u)\n", (unsigned)ESP.getFreeHeap(),
                 (unsigned)ESP.getMaxAllocHeap());
@@ -258,6 +265,11 @@ static void check() {
   char err[48];
   bool ok = fetch(releaseUrl("latest/download/manifest.json"), manifest, MANIFEST_MAX, mLen, err, sizeof(err)) &&
             fetch(releaseUrl("latest/download/manifest.sig"), sig, SIG_MAX, sLen, err, sizeof(err));
+  if (!ok && stopped()) {  // the screen woke: live data first, check again at the next sleep
+    Serial.println("OTA: check stopped, the screen is on");
+    setState(before.state, before.message);
+    return;
+  }
   if (ok && !signatureOk(manifest, mLen, sig, sLen)) {
     ok = false;
     snprintf(err, sizeof(err), "Release not signed with our key");
@@ -281,7 +293,8 @@ static void check() {
     binSize = strtoul(size, nullptr, 10);
   }
 
-  nextCheckMs = millis() + (ok ? CHECK_EVERY_MS : RETRY_MS);
+  lastCheckMs = millis();
+  checkWaitMs = ok ? CHECK_EVERY_MS : RETRY_MS;
   edit([](OtaStatus& st) { st.checksDone++; });
   if (!ok) {
     Serial.printf("OTA: check failed: %s\n", err);
@@ -394,4 +407,20 @@ void ota_run() {
     checkAsked = false;
     check();
   }
+}
+
+void ota_before_sleep(bool (*awake)()) {
+  // A new version still on trial must run its 60 s first: installing over the
+  // previous one now would leave nothing to go back to
+  if (!enabled() || keepPending) return;
+  if (!checkWaitMs || millis() - lastCheckMs >= checkWaitMs) {
+    stopWhen = awake;
+    check();
+    stopWhen = nullptr;
+  }
+  // After a failed install the state is InstallFailed, so it's tried again after the next check
+  if (awake() || ota_status().state != OtaState::Available) return;
+  Serial.println("OTA: screen off, installing by itself");
+  edit([](OtaStatus& st) { st.quiet = true; });
+  install();
 }

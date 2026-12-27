@@ -46,6 +46,9 @@ static lv_timer_t* updateTimer;
 static const uint8_t* const ICON_DATA[BUTTON_COUNT] = {
     nav_icon_home, nav_icon_battery, nav_icon_solar, nav_icon_ac, nav_icon_tanks, nav_icon_alarms, nav_icon_settings,
 };
+static bool alarmCheckDue = false;  // woke up: show Alarms once live data says there is one
+static bool jumpedToAlarms = false;  // Alarms opened by itself, and nobody has tapped the bar since
+static Page beforeAlarms = Page::Overview;
 static uint32_t alarmSerialSeen = 0;  // newest device alarm we've already jumped to
 
 // Every screen but Settings shows data, so greys out when it's stale (SPEC 5.6)
@@ -81,7 +84,32 @@ void nav_refresh() {
   if (updateTimer) lv_timer_ready(updateTimer);
 }
 
-static void onNav(lv_event_t* e) { nav_show((Page)(intptr_t)lv_event_get_user_data(e)); }
+static void jumpToAlarms() {
+  if (current == Page::Alarms) return;
+  beforeAlarms = current;
+  jumpedToAlarms = true;
+  nav_show(Page::Alarms);
+}
+
+// After waking (SPEC 6.10): Alarms if a device alarm is active, otherwise the page that was
+// open. If that was Alarms only because it opened by itself, the page before it.
+static void showPageAfterWaking(const VictronData& d) {
+  bool active = false;
+  for (const AlarmEntry& a : d.alarms) active |= a.used;
+  if (active) jumpToAlarms();
+  else if (jumpedToAlarms && current == Page::Alarms) nav_show(beforeAlarms);
+  if (!active) jumpedToAlarms = false;
+}
+
+void nav_woke() {
+  alarmCheckDue = true;
+  nav_refresh();  // nothing was drawn while asleep: grey the old values straight away
+}
+
+static void onNav(lv_event_t* e) {
+  jumpedToAlarms = false;
+  nav_show((Page)(intptr_t)lv_event_get_user_data(e));
+}
 
 static lv_obj_t* makePage(lv_obj_t* scr) {
   lv_obj_t* p = lv_obj_create(scr);
@@ -161,13 +189,19 @@ static void buildBar(lv_obj_t* scr) {
 static const char* staleState(const VictronData& d) {
   LinkStatus ls = mqtt_link_status();
   bool linked = ls.state == LinkState::Live || ls.state == LinkState::Loading;
-  if (!linked) return "NO CONNECTION";
+  if (!linked) return mqtt_link_waking() ? "CONNECTING" : "NO CONNECTION";
   if (!d.lastMessageMs) return ls.state == LinkState::Live ? "NO DATA" : nullptr;
   if (millis() - d.lastMessageMs > STALE_MS) return "STALE";
   return nullptr;
 }
 
 static void onUpdate(lv_timer_t*) {
+  if (snooze_asleep()) {  // nothing to show; only an install in the dark needs following
+    update_ui_tick(false);
+    return;
+  }
+  bool waking = mqtt_link_waking();
+  LinkState link = mqtt_link_status().state;
   VictronData d;
   victron_data_get(d);
   staleText = staleState(d);
@@ -192,9 +226,13 @@ static void onUpdate(lv_timer_t*) {
   // alarm (SPEC 6.11). Low SOC only turns amber and shows the dot.
   if (d.alarmSerial != alarmSerialSeen) {
     alarmSerialSeen = d.alarmSerial;
+    alarmCheckDue = false;
     Serial.println("Alarms: new device alarm, showing Alarms");
     snooze_wake();
-    nav_show(Page::Alarms);
+    jumpToAlarms();
+  } else if (alarmCheckDue && !waking && link == LinkState::Live) {
+    alarmCheckDue = false;
+    showPageAfterWaking(d);
   }
 }
 

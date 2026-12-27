@@ -6,6 +6,8 @@
 #include "display.h"
 #include "board.h"
 #include "logo_rgb565.h"
+#include "mqtt_link.h"
+#include "nav.h"
 #include "settings.h"
 #include "theme.h"
 
@@ -22,7 +24,11 @@ static lv_obj_t* cover;  // full-screen black cover with the logo, on the top la
 static void lightUp() {
   display_set_brightness(settings_get().brightnessPct);
   lv_display_trigger_activity(nullptr);
+  bool slept = state == State::Asleep;
   state = State::Awake;
+  if (!slept) return;
+  mqtt_link_wake();
+  nav_woke();
 }
 
 bool snooze_asleep() { return state == State::Asleep; }
@@ -43,6 +49,8 @@ static void onCover(lv_event_t* e) {
 static void tick(lv_timer_t*) {
   switch (state) {
     case State::Awake:
+      // The snooze time counts from when live data shows, not from the waking tap
+      if (mqtt_link_waking()) lv_display_trigger_activity(nullptr);
       if (lv_display_get_inactive_time(nullptr) >= settings_get().snoozeSec * 1000UL) {
         lv_obj_move_foreground(cover);  // above anything else on the top layer, like the Data source menu
         lv_obj_remove_flag(cover, LV_OBJ_FLAG_HIDDEN);
@@ -55,6 +63,7 @@ static void tick(lv_timer_t*) {
       if (millis() - logoShownAt >= LOGO_MS) {
         display_set_brightness(0);
         state = State::Asleep;
+        mqtt_link_sleep();
         Serial.println("Snooze: screen off");
       }
       break;

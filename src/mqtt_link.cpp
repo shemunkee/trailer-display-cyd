@@ -13,6 +13,8 @@
 #include "victron_data.h"
 
 static constexpr uint32_t JOIN_TIMEOUT_MS = 15000;    // SPEC 5.3
+static constexpr uint32_t REJOIN_TIMEOUT_MS = 6000;   // same access point as last time, before a full scan
+static constexpr uint32_t WAKE_MAX_MS = 30000;
 static constexpr uint32_t DISCOVERY_MS = 10000;
 static constexpr uint32_t MDNS_TIMEOUT_MS = 2000;   // venus.local lookup
 static constexpr int32_t PROBE_TIMEOUT_MS = 3000;   // is the Cerbo broker answering?
@@ -83,6 +85,15 @@ static uint32_t lastRescan = 0;
 static uint8_t localFailStreak = 0;  // Cerbo answered the probe but local didn't connect
 static bool mdnsStarted = false;
 static IPAddress cerboIp;
+static int32_t lastChannel = 0;  // where the WiFi was last joined, 0 = not yet
+static uint8_t lastBssid[6];
+static uint32_t subscribedAt = 0;
+static bool firstPublish = false;  // the full publish after subscribing hasn't finished yet
+
+// Set by the UI task, read by the network task
+static TaskHandle_t task = nullptr;
+static volatile bool asleep = false, waking = false;
+static volatile uint32_t wakeAt = 0, wakes = 0;
 
 // ---------- status, shared with the UI task ----------
 
@@ -127,6 +138,27 @@ void mqtt_link_status_text(char* buf, size_t len) {
     case LinkState::Live: snprintf(buf, len, "Live, %u/%u paths", s.pathsSeen, s.pathsTotal); break;
   }
 }
+
+// ---------- sleep and wake, from the UI task ----------
+
+void mqtt_link_sleep() {
+  if (!task) return;
+  asleep = true;
+  xTaskNotifyGive(task);
+}
+
+void mqtt_link_wake() {
+  if (!task) return;
+  wakeAt = millis();
+  wakes = wakes + 1;
+  waking = true;
+  asleep = false;
+  xTaskNotifyGive(task);
+}
+
+bool mqtt_link_waking() { return waking && millis() - wakeAt < WAKE_MAX_MS; }
+
+static bool screenAwake() { return !asleep; }
 
 // ---------- helpers ----------
 
@@ -197,6 +229,19 @@ static void reportUnseen(bool afterFullPublish) {
   lastUnseenReport = millis();
 }
 
+// After the first full publish: whatever wasn't in it is gone from the Cerbo, so an
+// old value (or alarm) from before the WiFi was off can't pass for a live one
+static void forgetMissing() {
+  victron_data_forget_before(subscribedAt);
+  for (int i = 0; i < PATH_COUNT; i++) {
+    if (seen[i] || strchr(PATHS[i], '#')) continue;
+    if (!strncmp(PATHS[i], "tank/", 5) || !strncmp(PATHS[i], "solarcharger/", 13)) continue;  // done above, per device
+    String path = PATHS[i];
+    path.replace("+", "0");
+    victron_data_on_message(path.c_str(), nullptr, 0);
+  }
+}
+
 // ---------- incoming ----------
 
 static void onMessage(char* topicRaw, byte* payload, unsigned int len) {
@@ -218,6 +263,8 @@ static void onMessage(char* topicRaw, byte* payload, unsigned int len) {
   String path = topic.substring(base.length());
 
   if (path == "full_publish_completed") {
+    if (firstPublish) forgetMissing();
+    firstPublish = false;
     setState(LinkState::Live);
     Serial.println("MQTT: full publish completed");
     reportUnseen(true);
@@ -240,13 +287,31 @@ static void onMessage(char* topicRaw, byte* payload, unsigned int len) {
 
 // ---------- connection steps ----------
 
-// Join the saved WiFi, unless still joined from the last session (a switch
-// from cloud to local keeps the WiFi up)
-static bool ensureWifi() {
-  if (WiFi.status() == WL_CONNECTED) return true;
-  mode = LinkMode::None;
+static void wifiOff() {
+  if (mdnsStarted) MDNS.end();  // it belongs to the interface that goes away with the WiFi
+  mdnsStarted = false;
+  WiFi.disconnect(true);
+}
+
+static bool waitForWifi(uint32_t timeout) {
+  uint32_t start = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - start < timeout && !asleep) vTaskDelay(pdMS_TO_TICKS(50));
+  return WiFi.status() == WL_CONNECTED;
+}
+
+// Straight to the access point used last time, without a scan: quicker after waking
+static bool rejoin() {
+  if (!lastChannel) return false;
+  setState(LinkState::Joining);
+  WiFi.begin(cfg.wifiSsid.c_str(), cfg.wifiPass.c_str(), lastChannel, lastBssid);
+  if (waitForWifi(REJOIN_TIMEOUT_MS)) return true;
+  if (!asleep) lastChannel = 0;  // it may have moved: look for it
+  WiFi.disconnect();
+  return false;
+}
+
+static bool scanAndJoin() {
   setState(LinkState::Scanning);
-  WiFi.mode(WIFI_STA);
   int n = WiFi.scanNetworks();
   bool found = false;
   for (int i = 0; i < n && !found; i++) found = WiFi.SSID(i) == cfg.wifiSsid;
@@ -258,14 +323,23 @@ static bool ensureWifi() {
   }
   setState(LinkState::Joining);
   WiFi.begin(cfg.wifiSsid.c_str(), cfg.wifiPass.c_str());
-  uint32_t start = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - start < JOIN_TIMEOUT_MS) vTaskDelay(pdMS_TO_TICKS(100));
-  if (WiFi.status() != WL_CONNECTED) {
-    Serial.println("WiFi: couldn't join");
-    WiFi.disconnect(true);
-    setState(LinkState::JoinFailed);
-    return false;
-  }
+  if (waitForWifi(JOIN_TIMEOUT_MS)) return true;
+  Serial.println("WiFi: couldn't join");
+  wifiOff();
+  setState(LinkState::JoinFailed);
+  return false;
+}
+
+// Join the saved WiFi, unless still joined from the last session (a switch
+// from cloud to local keeps the WiFi up)
+static bool ensureWifi() {
+  if (WiFi.status() == WL_CONNECTED) return true;
+  mode = LinkMode::None;
+  WiFi.mode(WIFI_STA);
+  if (!rejoin() && (asleep || !scanAndJoin())) return false;
+  lastChannel = WiFi.channel();
+  if (const uint8_t* b = WiFi.BSSID()) memcpy(lastBssid, b, sizeof(lastBssid));
+  else lastChannel = 0;
   Serial.printf("WiFi: joined, IP %s\n", WiFi.localIP().toString().c_str());
   // Needed to look up venus.local; our own name tells displays apart on the network
   if (!mdnsStarted) mdnsStarted = MDNS.begin(device_hostname(cfg).c_str());
@@ -362,7 +436,7 @@ static bool findPortal() {
   portalId = "";
   mqtt.subscribe("N/+/system/0/Serial");
   uint32_t start = millis();
-  while (discoveredId.isEmpty() && millis() - start < DISCOVERY_MS && mqtt.connected()) {
+  while (discoveredId.isEmpty() && millis() - start < DISCOVERY_MS && mqtt.connected() && !asleep) {
     mqtt.loop();
     vTaskDelay(pdMS_TO_TICKS(10));
   }
@@ -391,14 +465,16 @@ static bool findPortal() {
   return true;
 }
 
-// One attempt (SPEC 5.3): join the WiFi, try the Cerbo directly, else VRM over the same WiFi
+// One attempt (SPEC 5.3): join the WiFi, try the Cerbo directly, else VRM over the same WiFi.
+// Gives up between steps when the screen goes off.
 static bool connectOnce() {
-  if (!ensureWifi()) return false;
+  if (!ensureWifi() || asleep) return false;
   if (connectLocal() && findPortal()) {
     localFailStreak = 0;
     return true;
   }
   mqtt.disconnect();
+  if (asleep) return false;
   if (!cloudConfigured()) {
     Serial.println("Cloud: not set up (VRM portal ID, email or token missing), no fallback");
     return false;  // keeps the local failure as the status
@@ -419,6 +495,8 @@ static bool connectOnce() {
 
 static void subscribeAll() {
   memset(seen, 0, sizeof(seen));
+  subscribedAt = millis();
+  firstPublish = true;
   xSemaphoreTake(lock, portMAX_DELAY);
   status.pathsSeen = 0;
   status.pathsTotal = PATH_COUNT;
@@ -458,19 +536,45 @@ static bool shouldSwitchToLocal() {
 
 // ---------- task ----------
 
+// Screen off, MQTT closed: updates first, then WiFi off until the screen wakes (SPEC 6.10)
+static void sleepUntilWoken() {
+  if (WiFi.status() == WL_CONNECTED) ota_before_sleep(screenAwake);  // restarts the board after an install
+  if (!asleep) return;
+  wifiOff();
+  mode = LinkMode::None;
+  setState(LinkState::Off);
+  // For bring-up: these must not shrink from one sleep to the next
+  Serial.printf("Net: screen off, WiFi off (heap %u free, largest block %u)\n", (unsigned)ESP.getFreeHeap(),
+                (unsigned)ESP.getMaxAllocHeap());
+  while (asleep) ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+  Serial.println("Net: screen on, connecting");
+}
+
 static void netTask(void*) {
   uint32_t retry = RETRY_MIN_MS;
   for (;;) {
+    if (asleep) {
+      sleepUntilWoken();
+      retry = RETRY_MIN_MS;
+      continue;
+    }
+    uint32_t wake = wakes;
     if (!connectOnce()) {
-      vTaskDelay(pdMS_TO_TICKS(retry));
+      if (asleep || wake != wakes) continue;  // cut short by the screen going off
+      waking = false;
+      ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(retry));  // sleeping or waking ends the wait
       retry = min(retry * 2, RETRY_MAX_MS);
       continue;
     }
     retry = RETRY_MIN_MS;
     subscribeAll();
 
-    while (mqtt.connected() && WiFi.status() == WL_CONNECTED) {
+    while (mqtt.connected() && WiFi.status() == WL_CONNECTED && !asleep) {
       mqtt.loop();
+      if (waking && !firstPublish) {
+        Serial.printf("Net: live data %u ms after waking\n", (unsigned)(millis() - wakeAt));
+        waking = false;
+      }
       if (millis() - lastKeepalive > KEEPALIVE_MS) sendKeepalive(false);
       if (millis() - lastUnseenReport > UNSEEN_REPORT_MS) reportUnseen(false);
       if (shouldSwitchToLocal()) break;
@@ -483,8 +587,8 @@ static void netTask(void*) {
     else Serial.printf("%s: connection lost%s\n", mode == LinkMode::Cloud ? "Cloud" : "Local",
                        wifiUp ? "" : " (WiFi dropped)");
     mqtt.disconnect();
-    if (!wifiUp) WiFi.disconnect(true);
-    // SPEC 5.7: with MQTT closed and the WiFi still up, check for or install an update
+    if (!wifiUp) wifiOff();
+    // SPEC 5.7: with MQTT closed and the WiFi still up, a check or install asked for by a tap
     if (wifiUp && ota_work_due()) {
       setState(LinkState::Connecting);
       ota_run();  // restarts the board after a successful install
@@ -508,6 +612,9 @@ void mqtt_link_begin() {
   mqtt.setBufferSize(1024);
   mqtt.setSocketTimeout(5);
   mqtt.setCallback(onMessage);
+  WiFi.persistent(false);  // our own copy is in NVS; don't write flash on every wake
+  wakeAt = millis();
+  waking = true;
   // TLS needs more stack than plain MQTT
-  xTaskCreatePinnedToCore(netTask, "net", 12288, nullptr, 1, nullptr, 0);
+  if (xTaskCreatePinnedToCore(netTask, "net", 12288, nullptr, 1, &task, 0) != pdPASS) waking = false;
 }

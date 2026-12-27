@@ -117,6 +117,7 @@ static void setAlarm(AlarmDevice dev, int inst, const char* name, int variant, i
     strlcpy(e->name, name, sizeof(e->name));
     e->sinceMs = millis();
   }
+  e->heardMs = millis();
   uint8_t before = e->level;
   e->variantLevel[variant] = level;
   e->level = max(e->variantLevel[0], e->variantLevel[1]);
@@ -166,6 +167,7 @@ void victron_data_on_message(const char* path, const uint8_t* payload, unsigned 
     MpptData* m = mpptSlot(inst);
     if (m) {
       group = GROUP_SOLAR;
+      m->heardMs = millis();
       if (!strcmp(rest, "CustomName")) strlcpy(m->name, v.isString ? v.str : "", sizeof(m->name));
       else if (!strcmp(rest, "Yield/Power")) setPower(m->power, v);
       else if (!strcmp(rest, "Pv/V")) setNum(m->pvVolts, v);
@@ -181,6 +183,7 @@ void victron_data_on_message(const char* path, const uint8_t* payload, unsigned 
     TankData* t = tankSlot(inst);
     if (t) {
       group = GROUP_TANKS;
+      t->heardMs = millis();
       if (!strcmp(rest, "Level")) setNum(t->level, v);
       else if (!strcmp(rest, "Remaining")) setNum(t->remainingM3, v);
       else if (!strcmp(rest, "Capacity")) setNum(t->capacityM3, v);
@@ -204,6 +207,18 @@ void victron_data_on_message(const char* path, const uint8_t* payload, unsigned 
     }
   }
   if (group >= 0) data.updatedMs[group] = millis() | 1;  // never 0, which means "never"
+  portEXIT_CRITICAL(&mux);
+}
+
+void victron_data_forget_before(uint32_t ms) {
+  auto old = [ms](uint32_t heard) { return (int32_t)(heard - ms) < 0; };
+  portENTER_CRITICAL(&mux);
+  for (auto& m : data.mppt)
+    if (m.instance >= 0 && old(m.heardMs)) m = MpptData();
+  for (auto& t : data.tanks)
+    if (t.instance >= 0 && old(t.heardMs)) t = TankData();
+  for (auto& a : data.alarms)
+    if (a.used && old(a.heardMs)) a = AlarmEntry();
   portEXIT_CRITICAL(&mux);
 }
 

@@ -119,7 +119,7 @@ These paths are my best understanding of Venus OS. **Verify every one against th
 |---|---|
 | Battery SOC | `system/0/Dc/Battery/Soc` |
 | Battery voltage, current, power | `system/0/Dc/Battery/Voltage`, `/Current`, `/Power` |
-| Time to go | `system/0/Dc/Battery/TimeToGo` (seconds, null while charging) |
+| Time to go | `system/0/Dc/Battery/TimeToGo` (seconds; may be null while charging) |
 | Consumed Ah | `battery/<inst>/ConsumedAmphours` |
 | Total solar | `system/0/Dc/Pv/Power` |
 | MPPT name | `solarcharger/<inst>/CustomName` |
@@ -149,7 +149,7 @@ These paths are my best understanding of Venus OS. **Verify every one against th
 
 * Never show frozen numbers as if they're live
 * **Decision (2026-11-22, for now):** freshness is judged for the whole system, not per group. Data is fresh while the link is up (loading or live) and any message arrived in the last 30s. Otherwise every data screen (Overview, Battery, Solar, AC, Tanks, Alarms) keeps the last known values but shows them in grey, with an amber marker top right:
-  * `NO CONNECTION`: the link is down or reconnecting
+  * `NO CONNECTION`: the link is down or reconnecting (`CONNECTING` for the first try after starting or waking)
   * `STALE`: connected, but nothing arrived for 30s
   * `NO DATA`: connected and live, but nothing has ever arrived (for example a wrong portal ID)
 * Why not per group, as first planned (grey a group after 30s without an update): the Cerbo only publishes a value when it changes, and the keepalive suppresses republishing (5.4). Steady groups such as shore at 0 W, the Quattro state, or solar at night would go grey while still correct. Battery voltage and current change every second or two, so silence across the whole system means data really stopped. (To confirm in item 5.)
@@ -166,9 +166,9 @@ These paths are my best understanding of Venus OS. **Verify every one against th
 * **Signing:** `manifest.json` is signed (ECDSA P-256, SHA-256) with a private key that lives only on Sabrina's laptop at `%USERPROFILE%\.victron_cyd\ota_signing_key.pem`, never in the project or git. The public key is built into the firmware (`include/ota_pubkey.h`). The device installs nothing unless the manifest signature checks out and the downloaded file's size and SHA-256 match the manifest. Back up the private key: without it, no display can be updated over WiFi again (only by USB with a new key).
 * **No downgrades:** only a version newer than the running one (`1.2.3` numbering) is offered.
 * **HTTPS** with certificate checks against the roots in `include/ota_ca.h` (GitHub: USERTrust ECC / Sectigo E46; release file host: ISRG Root X1; plus sibling roots). `tools/make_ota_ca.py` rebuilds it. The roots are in three short lists tried one at a time, the likely one first: all seven at once ran out of memory next to a TLS session, and every check failed with "No connection (-1)" (found 2026-12-27).
-* **When:** first check about a minute after boot once connected, then every 24 h (6 h after a failed check), and on demand from Settings > Data source > Check for updates. Checks need internet on the WiFi; in local mode without internet they just fail quietly and retry later.
+* **When (Sabrina, 2026-12-27: live data first, updates before sleeping):** by itself only when the screen has just gone off, before the WiFi goes off, at most every 24 h (6 h after a failed check), and at the first sleep after a start. A tap stops the check between steps (a step can take several seconds) and it runs again at the next sleep. On demand from Settings > Data source > Check for updates at any time. A display nobody touches doesn't check.
 * MQTT is closed during a check or install (two TLS sessions don't fit in RAM next to LVGL), then reconnects. A check takes a few seconds; the screens may briefly show NO CONNECTION.
-* **Installs by itself (decision 2026-11-22, Sabrina: "I want new releases to auto-update so he doesn't have to do anything"; was: never without a tap):** when a check finds a newer signed version, it installs the next time the screen goes to sleep (after the logo, backlight off), so nobody has to do anything and nobody is interrupted. It stays dark while installing; a tap during it wakes the screen and shows the progress bar. One automatic try per version; after a failure it waits for the next check or a tap. Manual install stays: a blue `UPDATE` label top left on the data screens (tap, then "Update to X?" Later / Install) and Install X in the Data source menu install straight away, with a full-screen progress bar ("Keep it plugged in"). The board restarts when done. While installing, MQTT is closed, so an alarm in that minute shows after the restart.
+* **Installs by itself (decision 2026-11-22, Sabrina: "I want new releases to auto-update so he doesn't have to do anything"; was: never without a tap):** when the check at sleep finds a newer signed version, it installs right away with the screen off (one found from Settings installs at the next sleep), so nobody has to do anything and nobody is interrupted. It stays dark while installing; a tap during it wakes the screen and shows the progress bar. After a failure it waits for the next check or a tap. It doesn't start while a just-installed version is still in its first 60 s. Manual install stays: a blue `UPDATE` label top left on the data screens (tap, then "Update to X?" Later / Install) and Install X in the Data source menu install straight away, with a full-screen progress bar ("Keep it plugged in"). The board restarts when done. While installing, MQTT is closed, so an alarm in that minute shows after the restart.
 * Testing a release before it goes out: flash it by USB to a separate test board first (no test channel, decided 2026-11-22). GitHub's "latest" link skips pre-releases, so a release must be published as a normal (latest) release for displays to see it.
 * **Rollback:** the bootloader's app rollback is on. A new version must run 60 s before it's marked good; if it crashes or resets before that, the bootloader goes back to the previous version, and the menu shows "last update was undone".
 * **Making a release** (on the laptop): bump `FW_VERSION`, commit, run `python tools/make_release.py` (builds both boards, signs, checks the signature against `ota_pubkey.h`, writes `dist/v<version>/`), then publish a GitHub release tagged `v<version>` with the four files. `tools/ota_keygen.py` made the key pair once.
@@ -218,10 +218,10 @@ Built in 1.0.5. One card with just the label "DC LOADS" and the watts, in the ti
 
 ### 6.4 Battery
 
-SOC card on the left (big %, bar, Charging/Discharging), rows on the right: Voltage, Current, Power, Time to go ("Charging" while charging), Consumed Ah.
+SOC card on the left (big %, bar, Charging/Discharging), rows on the right: Voltage, Current, Power, Time to go, Consumed Ah.
 
 * SOC is 36px; the bar and SOC follow the Overview ring colors (green charging, amber at or below low SOC). "Idle" at exactly 0 W.
-* Current and power show a sign and turn green while charging. Time to go is shown as `5h 12m`, `99h+` past 100 hours.
+* Current and power show a sign and turn green while charging. Time to go is shown as `5h 12m`, `99h+` past 100 hours, `--` when the Cerbo sends none. It shows whatever the Cerbo sends, also while charging (Sabrina, 2026-12-27; it used to say "Charging" then).
 
 ### 6.5 Solar
 
@@ -294,8 +294,11 @@ All settings saved in NVS.
 ### 6.10 Snooze and logo
 
 * After the snooze time with no touch: flash the logo for 1s, then backlight off
-* WiFi and MQTT stay connected while snoozed
-* Any tap wakes it and returns to the last screen. A tap during the logo cancels the snooze.
+* **Screen off means everything off (Sabrina, 2026-12-27, to save energy; was: WiFi and MQTT stay connected):** MQTT closes, a due update check runs (5.7), then the WiFi goes off. Nothing is drawn or received until a tap. So a new alarm doesn't wake the screen; it shows at the next wake.
+* Any tap wakes it on the page that was open and reconnects, straight to the last access point first (a full scan only if that fails). Until live data arrives the old values are grey with `CONNECTING` (at most 30s, then `NO CONNECTION`), and the snooze time only starts once it has.
+* Once live data is in: if a device alarm or warning is active it opens Alarms, once per wake. If Alarms was only open because it opened by itself and nothing is active any more, it goes back to the page before it. Low SOC doesn't open Alarms.
+* After each reconnect, values, devices and alarms missing from the Cerbo's full publish are dropped, so old ones can't pass for live.
+* A tap during the logo cancels the snooze.
 * The waking tap only wakes the screen; it never presses a button underneath
 * No snooze on the setup screen (the QR codes need to stay visible) or in the Wokwi build (no touch to wake it)
 * Logo: the original artwork in its own colors, cropped to the logo: 165x210 RGB565 (`include/logo_rgb565.h`, 69 KB, was 150 KB full screen), drawn on black at the same spot as in the 320x240 original. Made by `tools/make_logo.py` from `tools/logo_source_rgb565.h`. (The one-color pink version from earlier on 2026-11-22 is dropped at Sabrina's request; it also didn't show on the device, only a black screen. The boot log now says whether LVGL can read the logo and where it sits, and logs "Snooze: showing the logo" / "screen off".)
@@ -303,7 +306,7 @@ All settings saved in NVS.
 ### 6.11 Alerts
 
 * SOC at or below the low SOC setting: SOC turns amber and the Alarms dot shows
-* Any device alarm: wake the screen and go to Alarms
+* Any device alarm while the screen is on: go to Alarms. With the screen off, see 6.10.
   * Applies to device alarms and warnings. It happens once per alarm, when it appears or gets worse (warning to alarm), so tapping away doesn't get pulled back. Alarms already active at boot also show Alarms once the data arrives.
   * Low SOC doesn't wake or jump; it only turns amber and shows the dot.
 * No sounds in v1
@@ -487,3 +490,4 @@ Follows the Tanks mockup: one card per LPG tank, side by side.
 | 2026-12-27 | DC Loads built (6.3, 6.3.1), firmware 1.0.5: tile in place of the Quattro tile, its own screen when tapped, one more path (5.5). Checked in the Mac simulator; not yet on a board, and the path isn't verified on the Cerbo. 1.0.5 also carries the cloud login fix of 2026-12-25. |
 | 2026-12-27 | Fixed two memory bugs, both seen on Sabrina's display with a logging build: opening Tanks froze the display (6.2), and every update check failed (5.7). Goes out as 1.0.6. Displays on 1.0.4 or 1.0.5 can't fetch it over WiFi and need it once over USB. Confirmed on Sabrina's display: Tanks opens with both tanks, and the update check reaches GitHub ("up to date"). Installing over WiFi still to be tested. |
 | 2026-12-27 | Display Setup: recognizes a config that's already on the display and skips choosing one; says "up to date" or "needs update" (6.9). Tested with pretend displays only. No firmware change. |
+| 2026-12-27 | 1.0.7: WiFi and data link off while the screen is off; Alarms or the last page on waking (6.10, 6.11); update check before sleeping only (5.7); Time to go also while charging (6.4). Tested in the simulator and with a pretend WiFi and Cerbo, not yet on a board. |

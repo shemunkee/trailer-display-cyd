@@ -1,5 +1,5 @@
 // Snooze (SPEC.md 6.10): after the snooze time with no touch, flash the logo
-// for 1 s, then turn the backlight off. A tap wakes it; that tap is swallowed
+// for 1 s, then turn the backlight off and stop the data link (WiFi off, SPEC 6.10). A tap wakes it; that tap is swallowed
 // so it never presses a button on the screen underneath.
 #pragma once
 
