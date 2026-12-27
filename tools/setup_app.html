@@ -162,7 +162,7 @@ function ready(){
       ['Software',software(board)],['Config',title(d)+(same?', already on this display':'')],['WiFi',d.values.wifi_ssid],['WiFi password',d.values.wifi_password||'(none)']]));
     const time=board.current?'This takes under a minute.':'This takes about 3 minutes, longer the first time.';
     $('how').textContent=[same?'The display already has this config, so it won\'t be loaded again.':board.current?'Only the config is loaded.':'',board.current&&!same?time:'',updating(board),board.current?'':time,board.current&&outdated(board)?'If that fails, reinstall the software here first, then check again.':''].filter(Boolean).join(' ');
-    $('go').textContent=same?(board.current?'Keep it':'Keep it and update the software'):board.current?`Load ${title(d)}'s config`:`Install and set up as ${title(d)}`;
+    $('go').textContent=same?(board.current?'Keep it':'Update software'):board.current?`Load ${title(d)}'s config`:board.software?`Update software and load ${title(d)}'s config`:`Install and set up as ${title(d)}`;
     $('reinstall').textContent=same?'Reinstall the software':'Reinstall the software too';
   }
   $('change').hidden=!show||!same;
@@ -189,8 +189,8 @@ async function look(port){
     try{ board=await call('/board'); matches=board.matches }catch(e){ $('found').textContent="Couldn't read it"; throw e }
     $('found').textContent=board.ready?board.label:'Looks like a '+board.label;
     if(!board.ready) return msg('m1',"There's no software for this one yet, so it can't be set up. You can still make its config file.");
-    msg('m1',(board.software?`Now set up as: ${board.name||'(no name)'}\nSoftware: ${software(board)}\n`+(matches.length?`Config: ${title(displays.find(d=>d.profile===matches[0])||{profile:matches[0]})}, already on this display\n`:"Config: doesn't match a saved one, so you'll choose one next\n")+(board.calibrated?'Its touch calibration will be kept.':'It will ask for touch calibration when it starts.')
-      :'New display. Installing the software erases what came on it.')+`\nBoard ${board.mac}`,'ok');
+    msg('m1',(board.software?`Now set up as: ${board.name||'(no name)'}\nSoftware: ${software(board)}\n`+(matches.length?`Config: ${title(displays.find(d=>d.profile===matches[0])||{profile:matches[0]})}, already on this display\n`:"Config: doesn't match a saved one, so you'll choose one next\n")+(board.calibrated?'':'It will ask for touch calibration when it starts.\n')
+      :'New display. Installing the software erases what came on it.\n')+`Board ${board.mac}`,'ok');
   });
 }
 async function watch(){
