@@ -2,7 +2,7 @@ import json, os
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "boards")
 
 BG = "#000000"; CARD = "#111318"; LINE = "#23262f"; TXT = "#F2F2F5"; MUTED = "#9AA0B4"
-PINK = "#F0457E"; BLUE = "#7C88F7"; GREEN = "#3FCF8E"; AMBER = "#F5A524"; RED = "#FF5A5F"; ORANGE = "#FF8A3D"
+PINK = "#F0457E"; BLUE = "#7C88F7"; GREEN = "#3FCF8E"; AMBER = "#F5A524"; RED = "#FF5A5F"; ORANGE = "#FF8A3D"; TEAL = "#5FC9D6"
 
 # One type scale and one spacing rule for every screen
 PAD = 12      # outer padding on every screen
@@ -111,12 +111,12 @@ def tank_strip(tanks):
     items = "".join(tank_bars(n, l) for n, l in tanks)
     return f'''<div style="height: 26px; flex-shrink: 0; background: {CARD}; border-radius: 8px; padding: 0 10px; display: flex; align-items: center; gap: 14px">{icon}{items}</div>'''
 
-def overview(src, solar, rng, loads, quattro, tanks=None):
+def overview(src, solar, rng, loads, dc, tanks=None):
     col = f"width: 96px; flex-shrink: 0; display: flex; flex-direction: column; gap: {GAP}px; align-self: stretch"
     top = f'''<div style="flex: 1; min-height: 0; display: flex; align-items: center; gap: {GAP}px">
 <div style="{col}">{src}{solar}</div>
 <div style="flex: 1; display: flex; justify-content: center">{rng}</div>
-<div style="{col}">{loads}{quattro}</div>
+<div style="{col}">{loads}{dc}</div>
 </div>'''
     return top + (tank_strip(tanks) if tanks else "")
 
@@ -125,13 +125,18 @@ page("Main", "Overview", overview(
     tile("SOLAR", "640 W", "2.4 kWh today", PINK),
     ring("86%", "+412 W", "53.2 V", GREEN),
     tile("AC LOADS", "228 W", "1.9 A", BLUE),
-    tile("QUATTRO", "Inverting", "30 A limit", TXT, 14), [("Driver", 96), ("Passenger", 18)]), 0)
+    tile("DC LOADS", "69 W", "DC system", TEAL), [("Driver", 96), ("Passenger", 18)]), 0)
 page("MainGen", "Overview", overview(
     tile("GENERATOR", "2.1 kW", "Running", ORANGE),
     tile("SOLAR", "180 W", "2.4 kWh today", PINK),
     ring("86%", "+1.6 kW", "54.1 V", GREEN),
     tile("AC LOADS", "640 W", "5.3 A", BLUE),
-    tile("QUATTRO", "Charging", "Passthru", TXT, 14), [("Driver", 96), ("Passenger", 18)]), 0)
+    tile("DC LOADS", "69 W", "DC system", TEAL), [("Driver", 96), ("Passenger", 18)]), 0)
+
+# DC loads: opened by tapping the Overview tile. It has no nav button, so Overview stays lit.
+dc_loads = card(f'''<div style="font-size: {F_BODY + 2}px; font-weight: 600; letter-spacing: 0.06em; color: {MUTED}">DC LOADS</div>
+<div style="font-size: 48px; font-weight: 700; line-height: 1.2; color: {TEAL}; white-space: nowrap">69 W</div>''', "flex: 1; align-items: center; justify-content: center")
+page("DCLoads", "DC loads", dc_loads, 0)
 
 # Battery
 battery = f'''<div style="flex: 1; display: flex; gap: {GAP}px">
