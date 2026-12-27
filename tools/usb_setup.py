@@ -95,6 +95,8 @@ def check_values(values):
     port = v["cerbo_port"] or "1883"
     if not re.fullmatch(r"[0-9]{1,5}", port) or not 1 <= int(port) <= 65535:
         raise SetupError("cerbo_port must be a number between 1 and 65535.")
+    if re.fullmatch(r"venus-[^.]+", v["cerbo_address"], re.I):
+        raise SetupError("cerbo_address looks like the Cerbo's own WiFi name. Use venus.local, or leave it blank.")
     v["cerbo_address"] = v["cerbo_address"] or "venus.local"
     v["vrm_portal_id"] = v["vrm_portal_id"].lower()
     v["vrm_token"] = v["vrm_token"].removeprefix("Token ").strip()
@@ -281,7 +283,7 @@ class Board:
     def __init__(self, port, folder):
         self.python, self.folder = esptool_python(), Path(folder)
         self.port = port or self.find_port()
-        self.mac = "?"
+        self.mac, self.chip = "?", "?"
 
     def find_port(self):
         code = "from serial.tools import list_ports as l\nfor p in l.comports():\n if p.vid: print(p.device)"
@@ -301,6 +303,9 @@ class Board:
         found = re.search(r"MAC:\s*([0-9a-fA-F:]{17})", done.stdout)
         if found:
             self.mac = found[1]
+        found = re.search(r"Chip type:\s*(ESP32(?:-[A-Z]\d+(?![\dA-Z]))?)", done.stdout)
+        if found:
+            self.chip = found[1]  # the family: ESP32 for a CYD's ESP32-D0WD-V3, or ESP32-S3
 
     def read(self, offset, size):
         path = self.folder / "read.bin"

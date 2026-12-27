@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Display Setup</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#000;color:#F2F2F5;font:16px/1.45 system-ui,sans-serif}
+main{max-width:600px;margin:0 auto;padding:20px 16px 56px}
+header{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
+h1{font-size:22px;margin:0}
+h2{font-size:17px;margin:0 0 4px}
+fieldset{border:0;border-top:1px solid #23262F;margin:18px 0 0;padding:14px 0 0;min-width:0}
+legend{float:left;width:100%;padding:0;font-weight:600;font-size:15px}
+legend+*{clear:both}
+section{background:#111318;border-radius:8px;padding:16px;margin:0 0 14px}
+.note{color:#9AA0B4;font-size:14px;margin:0 0 8px}
+label{display:block;color:#C3C7D6;font-size:14px;margin:12px 0 4px}
+input:not([type=checkbox]),select{width:100%;padding:10px;border-radius:6px;border:1px solid #4A4F60;background:#000;color:#F2F2F5;font:inherit}
+.check{display:flex;gap:10px;align-items:flex-start;color:#F2F2F5;font-size:15px}
+.check input{width:18px;height:18px;margin:2px 0 0;accent-color:#7C88F7}
+.row{display:flex;gap:10px}.row>div{flex:1;min-width:0}.row>.port{flex:0 0 100px}
+.saved{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.saved span{flex:1;padding:10px;border-radius:6px;background:#23262F;color:#3FCF8E}
+.saved span.off{color:#F5A524}
+button{padding:10px 14px;border:0;border-radius:6px;background:#2C303C;color:#F2F2F5;font:inherit;cursor:pointer}
+button.main{background:#7C88F7;color:#000;font-weight:600}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:2px solid #7C88F7;outline-offset:2px}
+.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
+.msg{white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0 0;font-size:15px}
+.msg:empty{display:none}.err{color:#FF7A7E}.ok{color:#3FCF8E}.busy{color:#C3C7D6}
+progress{width:100%;height:10px;margin-top:12px;accent-color:#7C88F7}
+[hidden]{display:none!important}
+</style></head><body><main>
+<header><h1>Display Setup</h1><button id="quit">Quit</button></header>
+
+<section>
+<h2>1. Details</h2>
+<label for="pick">Display</label><select id="pick"></select>
+<form id="form" autocomplete="off">
+<label for="name">Display name</label><input id="name" maxlength="20">
+<fieldset><legend>Trailer WiFi</legend>
+<label for="wifi_ssid">Network name</label><input id="wifi_ssid" maxlength="32" autocapitalize="none" spellcheck="false">
+<label for="wifi_password">Password</label><div data-secret="wifi_password"></div>
+</fieldset>
+<fieldset><legend>VRM login</legend>
+<p class="note">Used when the Cerbo can't be reached directly. Use a read-only VRM user made for the display.</p>
+<label for="vrm_portal_id">Portal ID</label><input id="vrm_portal_id" maxlength="32" autocapitalize="none" spellcheck="false">
+<label for="vrm_email">Email</label><input id="vrm_email" maxlength="64" autocapitalize="none" spellcheck="false">
+<label for="vrm_token">Access token</label><div data-secret="vrm_token"></div>
+</fieldset>
+<fieldset><legend>Cerbo</legend>
+<p class="note">Turn on MQTT access in the Cerbo's settings. Leave the address as venus.local. If that doesn't work, use the Cerbo's IP address, not the name of its WiFi.</p>
+<div class="row"><div><label for="cerbo_address">Address</label><input id="cerbo_address" maxlength="63" placeholder="venus.local" autocapitalize="none" spellcheck="false"></div>
+<div class="port"><label for="cerbo_port">Port</label><input id="cerbo_port" maxlength="5" inputmode="numeric" placeholder="1883"></div></div>
+<label for="gx_username">GX username (usually blank)</label><input id="gx_username" maxlength="32" autocapitalize="none" spellcheck="false">
+<label for="gx_password">GX password (only if the Cerbo asks for one)</label><div data-secret="gx_password"></div>
+</fieldset>
+<div class="actions"><button class="main" id="save">Save details</button><button type="button" id="vrm">Test VRM login</button></div>
+<p class="msg" id="m1" role="status"></p>
+</form>
+</section>
+
+<section>
+<h2>2. Plug in the display</h2>
+<p class="note">Use a USB-A to USB-C cable, through an adapter or hub if needed. Plug in one display at a time.</p>
+<button id="check">Check the display</button>
+<p class="msg" id="m2" role="status"></p>
+</section>
+
+<section>
+<h2>3. Set it up</h2>
+<div id="options">
+<p class="note" id="newnote" hidden>This is a new display, so its software is installed first. That takes about 3 minutes, or longer the first time.</p>
+<label class="check" id="again" hidden><input type="checkbox" id="install"><span>Also reinstall the display's software (about 3 minutes). Leave this off to change only its details.</span></label>
+<div id="modelbox" hidden><label for="model">Screen type</label><select id="model"></select>
+<p class="note" style="margin-top:6px" id="modelnote"></p></div>
+</div>
+<div class="actions"><button class="main" id="go" disabled>Set up display</button></div>
+<progress id="bar" max="100" hidden></progress>
+<p class="msg" id="m3" role="status">Save the details and check the display first.</p>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id), key=location.hash.slice(1);
+const TEXT=['name','wifi_ssid','vrm_portal_id','vrm_email','cerbo_address','cerbo_port','gx_username'];
+let displays=[], profile='', board=null, dirty=false, busy=false, clear=new Set();
+
+async function call(path, body={}){
+  let r;
+  try{ r=await fetch(path,{method:'POST',headers:{'X-Setup-Key':key},body:JSON.stringify(body)}) }
+  catch(e){ throw new Error('Display Setup has closed. Open it again.') }
+  const j=await r.json();
+  if(!r.ok) throw new Error(plain(j.error||'Something went wrong.'));
+  return j;
+}
+const LABELS={wifi_ssid:'The WiFi network name',wifi_password:'The WiFi password',cerbo_port:'The Cerbo port',cerbo_address:'The Cerbo address',
+  vrm_portal_id:'The VRM portal ID',vrm_email:'The VRM email',vrm_token:'The VRM token',gx_username:'The GX username',gx_password:'The GX password'};
+const plain=t=>t.replace(/^name can/,'The display name can').replace(/^[a-z_]+(?= )/,k=>LABELS[k]||k);
+function msg(id,text,kind=''){ $(id).textContent=text; $(id).className='msg '+kind }
+function el(tag,props,...kids){ const e=Object.assign(document.createElement(tag),props); e.append(...kids); return e }
+
+function secretField(box,saved){
+  const k=box.dataset.secret; clear.delete(k); box.replaceChildren(); box.className='';
+  const field=()=>{ box.className=''; clear.delete(k);
+    const i=el('input',{id:k,type:'password',maxLength:128,autocomplete:'new-password'}); box.replaceChildren(i); return i };
+  if(!saved){ field(); return }
+  box.className='saved';
+  const label=el('span',{textContent:'Saved'});
+  const change=el('button',{type:'button',id:k,textContent:'Replace',onclick(){ field().focus(); changed() }});
+  const remove=el('button',{type:'button',textContent:'Remove',onclick(){ clear.add(k); label.textContent='Will be removed when you save'; label.className='off'; remove.remove(); changed() }});
+  box.append(label,change,remove);
+}
+function show(p){
+  profile=p; dirty=false;
+  const d=displays.find(x=>x.profile===p)||{};
+  TEXT.forEach(k=>$(k).value=(d.values||{})[k]||'');
+  document.querySelectorAll('[data-secret]').forEach(b=>secretField(b,(d.saved||{})[b.dataset.secret]));
+  msg('m1',d.error||'',d.error?'err':''); ready();
+}
+function list(){
+  $('pick').replaceChildren(...displays.map(d=>new Option((d.values&&d.values.name)?`${d.values.name} (${d.profile})`:d.profile,d.profile)),new Option('New display…',''));
+  $('pick').value=profile;
+}
+function changed(){ dirty=true; msg('m1',''); ready() }
+function ready(){
+  const d=displays.find(x=>x.profile===profile), saved=d&&!d.error&&d.values.wifi_ssid&&!dirty;
+  $('go').disabled=busy||!saved||!board;
+  ['save','check','pick','quit','install','model'].forEach(i=>$(i).disabled=busy);
+  $('vrm').disabled=busy||!saved;
+  $('again').hidden=!board||!board.software;
+  $('newnote').hidden=!board||board.software;
+  $('modelbox').hidden=!board||!$('install').checked||board.screen==='cyd_ili9341';
+  $('go').textContent=saved&&board?`Set up as ${d.values.name||'(not named)'}`:'Set up display';
+  if(!busy&&!$('m3').dataset.keep) msg('m3',!saved?(dirty?'Save your changes first.':'Fill in and save the details first.'):!board?'Check the display first.':'');
+}
+async function work(id,text,fn){
+  busy=true; delete $('m3').dataset.keep; ready(); msg(id,text,'busy');
+  try{ await fn() }catch(e){ msg(id,e.message,'err'); if(id==='m3') $('m3').dataset.keep=1 }
+  busy=false; ready();
+}
+$('form').addEventListener('input',changed);
+$('pick').onchange=()=>{ if(dirty&&!confirm('Leave without saving your changes?')){ $('pick').value=profile; return } delete $('m3').dataset.keep; show($('pick').value) };
+$('form').onsubmit=e=>{ e.preventDefault(); if(busy) return; work('m1','Saving…',async()=>{
+  const values={}; TEXT.forEach(k=>values[k]=$(k).value);
+  document.querySelectorAll('[data-secret] input').forEach(i=>values[i.id]=i.value);
+  const r=await call('/save',{profile,values,clear:[...clear]});
+  displays=r.displays; show(r.profile); list(); msg('m1','Saved.','ok') }) };
+$('vrm').onclick=()=>work('m1','Asking VRM…',async()=>msg('m1',(await call('/test-vrm',{profile})).message,'ok'));
+$('check').onclick=()=>work('m2','Looking for the display. This takes about 20 seconds…',async()=>{
+  board=null; board=await call('/board');
+  $('install').checked=!board.software;
+  $('model').value=board.screen||'cyd_ili9341';
+  $('modelnote').textContent=board.screen?'This display looks like the ST7789 type.':'This can\'t be read from a new display. Leave it as it is; you\'ll be told afterwards if it looks wrong.';
+  msg('m2',`Found ${board.software?(board.name||'a display with no name'):'a new display'} (${board.screen?$('model').selectedOptions[0].text.replace(' (most common)',''):'CYD 2.8"'}).\n`+
+    (board.software?(board.calibrated?'Its touch calibration will be kept.':'It will ask for touch calibration when it starts.')+(board.name?' Its current details will be replaced.':'')
+      :'Installing the software erases what came on it.')+`\nBoard ${board.mac}`,'ok') });
+$('install').onchange=ready;
+$('go').onclick=()=>work('m3','Starting…',async()=>{
+  $('bar').hidden=false; $('bar').removeAttribute('value');
+  try{
+    await call('/setup',{profile,mac:board.mac,port:board.port,install:$('install').checked,model:$('model').value});
+    let s; for(;;){
+      await new Promise(r=>setTimeout(r,700));
+      s=await call('/progress');
+      if(s.error) throw new Error(s.error);
+      if(s.done) break;
+      msg('m3',s.step+(s.percent==null?'…':` (${s.percent}%)`)+'\nKeep the display plugged in.','busy');
+      if(s.percent==null) $('bar').removeAttribute('value'); else $('bar').value=s.percent;
+    }
+    msg('m3','Done. The display is restarting with its new details.'+(s.other_screen?'\nIf its screen is blank or garbled, check it again, tick the reinstall box and choose the other screen type.':''),'ok'); $('m3').dataset.keep=1;
+  } finally { $('bar').hidden=true; board=null; msg('m2','') }
+});
+$('quit').onclick=()=>{ if(!dirty||confirm('Quit without saving your changes?')) work('m1','',async()=>{ await call('/quit'); dirty=false; document.querySelector('main').replaceChildren(el('h1',{textContent:'Display Setup is closed'}),el('p',{textContent:'You can close this tab.'})) }).catch(()=>{}) };
+addEventListener('beforeunload',e=>{ if(dirty||busy) e.preventDefault() });
+(async()=>{ try{ const r=await call('/displays'); displays=r.displays; $('model').append(...r.models.map(m=>new Option(m.label,m.id))); profile=displays.length?displays[0].profile:''; const f=displays.find(d=>d.values&&d.values.wifi_ssid); if(f) profile=f.profile; list(); show(profile) }catch(e){ msg('m1',e.message,'err') } })();
+</script></body></html>

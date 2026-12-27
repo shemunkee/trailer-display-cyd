@@ -56,6 +56,10 @@ It's read only. It never changes anything on the Victron system.
 
 After flashing, the board asks for touch calibration (tap the center of each target with a fingernail), then opens the setup screen. From here the person who'll use it follows [docs/SETUP.md](docs/SETUP.md).
 
+### Display Setup (Mac)
+
+The easy way to do all of this: double-click `tools/Display Setup.command`. Fill in the display's details, plug it in, and press **Set up**. It can install the software too. Your details stay in `~/.config/trailer-display/` on your computer.
+
 ### Loading the setup over USB
 
 Skips the setup screen by copying the values from a private file on your computer, `~/.config/trailer-display/<name>.conf`. The keys are listed at the top of `tools/usb_setup.py`. Flash the firmware first, then:

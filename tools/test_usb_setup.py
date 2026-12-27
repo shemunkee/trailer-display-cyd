@@ -44,7 +44,7 @@ def values():
 
 
 class FakeBoard:
-    mac, port, python = "00:11:22:33:44:55", "fake", "python"
+    mac, port, python, chip = "00:11:22:33:44:55", "fake", "python", "ESP32"
 
     def __init__(self, nvs, broken=False):
         entry = struct.pack("<HBBII", 0x50AA, 1, 2, 0x9000, SIZE) + b"nvs".ljust(20, b"\0")
@@ -69,11 +69,11 @@ class Tests(unittest.TestCase):
         self.assertEqual((v["portal"], v["vrm_token"]), ("abc123fake", "faketoken999"))
 
     def test_config_errors_hide_values(self):
-        for bad in ("wifi_ssid=", "wifi_ssid=n\nwifi_password=short7!", "wifi_ssid=n\ncerbo_port=99999",
+        for bad in ("wifi_ssid=", "wifi_ssid=n\nwifi_password=short7!", "wifi_ssid=n\ncerbo_port=99999", "wifi_ssid=n\ncerbo_address=venus-HQ123-abc",
                     "wifi_ssid=n\nname=bad_name!", "sekrit-line", "vrm_token=aaa1\nCYD_VRM_TOKEN=bbb2"):
             with self.assertRaises(u.SetupError) as e:
                 u.check_values(u.parse_conf(bad)[0])
-            for text in ("short7!", "99999", "bad_name!", "sekrit", "aaa1", "bbb2"):
+            for text in ("HQ123", "short7!", "99999", "bad_name!", "sekrit", "aaa1", "bbb2"):
                 self.assertNotIn(text, str(e.exception))
 
     def test_only_setup_values_change(self):
