@@ -347,6 +347,7 @@ Follows the Tanks mockup: one card per LPG tank, side by side.
 * History graphs (VRM API or local)
 * Port to other displays, sharing the same data layer: plan in 8.1 (nothing built yet)
 * OTA updates: built, see 5.7. Still later: the setup web page below, for the first flash of a new unit. Each unit uses its own read only VRM user and token for its own installation.
+* Display Setup for other people (added 2026-12-27): download the finished software from the latest GitHub release, check its signature and SHA-256, and install that, instead of building it from the code. Then a user needs neither PlatformIO nor the project folder, and installing is quicker. It still needs a way to write to the board (esptool) and a package to download.
 * Setup web page for other people (added 2026-12-25; the same three steps as Display Setup, 6.9, with nothing to install).
   * The user opens a web address on a computer and plugs the display into it by USB. The page talks to the board through the browser (Web Serial). It can't be served by a new board over WiFi, since a new board has no software yet.
   * Needs desktop Chrome or Edge, not Safari or phones. Say so on the page, and offer the phone setup (6.9) for boards that already have the software.
