@@ -69,4 +69,18 @@
 
 #define LV_BUILD_EXAMPLES 0
 
+// Mac simulator (env:sim, see sim/README.md): an SDL window instead of the panel.
+// Its window buffers come from LVGL's heap, so the heap is larger there; the boot
+// log's "LVGL memory N% used" line only means something on a board.
+#ifdef SIM
+#undef LV_MEM_SIZE
+#define LV_MEM_SIZE (4U * 1024U * 1024U)
+#define LV_USE_SDL 1
+#define LV_SDL_INCLUDE_PATH <SDL.h>
+#define LV_SDL_RENDER_MODE LV_DISPLAY_RENDER_MODE_DIRECT
+#define LV_SDL_BUF_COUNT 1
+#define LV_SDL_FULLSCREEN 0
+#define LV_SDL_DIRECT_EXIT 1  // closing the window ends the simulator
+#endif
+
 #endif  // LV_CONF_H
