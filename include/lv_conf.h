@@ -37,7 +37,6 @@
 #define LV_FONT_MONTSERRAT_18 1
 #define LV_FONT_MONTSERRAT_24 1  // SOC ring (Overview), MPPT watts (Solar)
 #define LV_FONT_MONTSERRAT_36 1  // SOC on the Battery screen
-#define LV_FONT_MONTSERRAT_48 1  // watts on the DC loads screen
 #define LV_FONT_DEFAULT &lv_font_montserrat_14
 
 #define LV_USE_THEME_DEFAULT 1

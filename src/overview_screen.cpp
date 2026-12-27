@@ -73,7 +73,7 @@ static void layout(bool withStrip) {
 }
 
 static void onStrip(lv_event_t*) { nav_show(Page::Tanks); }
-static void onDcLoads(lv_event_t*) { nav_show(Page::DcLoads); }
+static void onBattery(lv_event_t*) { nav_show(Page::Battery); }  // the SOC ring and the DC loads tile
 
 static void plainChild(lv_obj_t* o) {
   lv_obj_remove_style_all(o);
@@ -138,9 +138,8 @@ void overview_screen_create(lv_obj_t* page) {
   lv_label_set_text(solar.title, "SOLAR");
   lv_label_set_text(loads.title, "AC LOADS");
   lv_label_set_text(dcLoads.title, "DC LOADS");
-  lv_label_set_text(dcLoads.sub, "DC system");
   lv_obj_add_flag(dcLoads.card, LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_add_event_cb(dcLoads.card, onDcLoads, LV_EVENT_CLICKED, nullptr);
+  lv_obj_add_event_cb(dcLoads.card, onBattery, LV_EVENT_CLICKED, nullptr);
   lv_obj_set_style_text_color(solar.value, lv_color_hex(SOLAR), 0);
   lv_obj_set_style_text_color(loads.value, lv_color_hex(AC), 0);
 
@@ -158,6 +157,14 @@ void overview_screen_create(lv_obj_t* page) {
   lv_obj_set_style_arc_width(ring, 6, LV_PART_INDICATOR);
   lv_obj_set_style_arc_color(ring, lv_color_hex(DIVIDER), LV_PART_MAIN);
   lv_obj_set_style_arc_rounded(ring, false, LV_PART_MAIN);
+
+  // The ring's own touch handling would change its value, so a clear button over it takes the tap
+  lv_obj_t* ringTap = lv_obj_create(ring);
+  plainChild(ringTap);
+  lv_obj_set_size(ringTap, RING, RING);
+  lv_obj_center(ringTap);
+  lv_obj_add_flag(ringTap, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(ringTap, onBattery, LV_EVENT_CLICKED, nullptr);
 
   socLabel = ui_text(ring, "--", &lv_font_montserrat_24, TEXT);
   lv_obj_align(socLabel, LV_ALIGN_CENTER, 0, -12);
@@ -238,16 +245,36 @@ static void updateSolar(const VictronData& d) {
   ui_set_text(solar.sub, any ? buf : "");
 }
 
+// Everything being used, including what the inverter and the system use themselves:
+// what comes in (solar, shore or generator) less what goes into the battery. NAN if unknown.
+static float totalDraw(const VictronData& d) {
+  if (isnan(d.battWatts) || isnan(d.pvWatts)) return NAN;
+  float acIn = (isnan(d.gridWatts) ? 0 : d.gridWatts) + (isnan(d.gensetWatts) ? 0 : d.gensetWatts);
+  return d.pvWatts + acIn - d.battWatts;
+}
+
+static void showShare(lv_obj_t* label, float watts, float total) {
+  char buf[24] = "";
+  if (!isnan(watts) && total > 0) snprintf(buf, sizeof(buf), "%.0f%% of total", 100 * fmaxf(watts, 0) / total);
+  ui_set_text(label, buf);
+}
+
+// Each load's share of the total draw (SPEC 6.3). They don't add up to 100: the rest is
+// the inverter and the system.
+static void updateShares(const VictronData& d) {
+  float total = totalDraw(d);
+  // The values arrive at slightly different moments; never let the shares pass 100 together
+  float known = (isnan(d.loadWatts) ? 0 : fmaxf(d.loadWatts, 0)) + (isnan(d.dcLoadWatts) ? 0 : fmaxf(d.dcLoadWatts, 0));
+  if (!isnan(total) && total < known) total = known;
+  showShare(loads.sub, d.loadWatts, total);
+  showShare(dcLoads.sub, d.dcLoadWatts, total);
+}
+
 static void updateLoads(const VictronData& d) {
   char buf[24];
   ui_fmt_watts(buf, sizeof(buf), d.loadWatts);
   ui_set_text(loads.value, buf);
   ui_set_color(loads.value, AC);
-  if (isnan(d.acOutAmps)) ui_set_text(loads.sub, "");
-  else {
-    snprintf(buf, sizeof(buf), "%.1f A", d.acOutAmps);
-    ui_set_text(loads.sub, buf);
-  }
 }
 
 static void updateDcLoads(const VictronData& d) {
@@ -295,4 +322,5 @@ void overview_screen_update(const VictronData& d) {
   updateSolar(d);
   updateLoads(d);
   updateDcLoads(d);
+  updateShares(d);
 }

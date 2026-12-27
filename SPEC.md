@@ -208,21 +208,16 @@ These paths are my best understanding of Venus OS. **Verify every one against th
 
 * Left column: AC input tile on top, Solar tile below
 * Center: SOC ring, 88px, filling to the SOC like a gauge, with SOC %, battery watts (`+` and green while charging) and voltage inside. Color by state: green charging, normal text discharging, amber at or below the low SOC setting (amber wins). Charging means battery power above 0.
-* Right column: AC loads tile on top (watts, Quattro AC out amps below), DC Loads tile below
-* **DC Loads tile** (1.0.5): label "DC LOADS", watts in teal `#5FC9D6`, "DC system" below. Replaces the Quattro tile; the Quattro state stays on the AC screen (6.6). Tapping it opens the DC loads screen (6.3.1). Shows `--` when there is no value.
+* Right column: AC loads tile on top (watts, share of the total below; the amps are on the AC screen), DC Loads tile below
+* **DC Loads tile** (1.0.5): label "DC LOADS", watts in teal `#5FC9D6`, share of the total below. Replaces the Quattro tile; the Quattro state stays on the AC screen (6.6). Tapping it opens Battery, and so does tapping the SOC ring (Sabrina, 2026-12-27; the separate DC loads screen of 1.0.5 is gone). Shows `--` when there is no value.
+* **Share of the total (Sabrina, 2026-12-27):** each tile shows its share of the total draw: `23% of total` and `67% of total` for 70 W AC and 200 W DC out of 300 W. The total includes what the inverter and system use themselves, so the two don't add up to 100; the rest is that. Total draw = solar + shore or generator - battery power (positive when charging), so battery charging isn't counted as use. If the values, which arrive at slightly different moments, give less than AC plus DC, that sum is the total. Blank if the load, solar or battery power is missing.
 * **Solar tile:** total solar watts, and kWh today added up over all MPPTs
 * **Tank strip** (2026-11-25, as in the Overview mockup): a 26px card along the bottom with the tank icon and one entry per LPG tank (up to two, sorted by name): the first word of its CustomName (Driver, Passenger) and its level as 5 bars. Lit bars = ceil(Level / 20), 0 when empty, unknown or on a sensor problem; lit bars are green, amber at or below 20%, unlit ones divider grey. No percent here. Tapping the strip opens Tanks; a tap that wakes the screen from snooze only wakes it (6.10). With the strip, tiles are 67px tall and the ring moves up to stay centered; with no LPG tank seen (yet), the strip is hidden and the tiles go back to 84px. Names are 10px (mockup 11px), so "Passenger" and its bars fit.
 * **AC input tile:** shows SHORE or GENERATOR, whichever is live, with watts. Generator in orange. When neither is live, show the last one used with "Off · last used" in grey. Save the last used source in NVS so it survives a reboot. Active input Source 1 (Grid) or 3 (Shore) counts as SHORE, with power from `Ac/Grid`; 2 is GENERATOR, with power from `Ac/Genset`. Live shore shows blue with "Connected", generator orange with "Running". Before the first value it shows the saved source with `--`.
 
-#### 6.3.1 DC loads
-
-Built in 1.0.5. One card with just the label "DC LOADS" and the watts, in the tile's teal. Opened by tapping the DC Loads tile on Overview. No nav button of its own: the bottom bar stays as in 6.2 with Overview lit, and tapping Overview goes back.
-
-* Data: `system/0/Dc/System/Power` (5.5). Still to be verified on the Cerbo: that it arrives at all, and that the watts look right against a known DC load.
-
 ### 6.4 Battery
 
-SOC card on the left (big %, bar, Charging/Discharging), rows on the right: Voltage, Current, Power, Consumed Ah. (Time to go was removed 2026-12-27 at Sabrina's request: the Cerbo sends none while charging.)
+SOC card on the left (big %, bar, Charging/Discharging), rows on the right: Voltage, Current, Power, DC load (teal, `system/0/Dc/System/Power`), Consumed Ah. (DC load replaces Time to go, removed 2026-12-27 at Sabrina's request: the Cerbo sends none while charging.)
 
 * SOC is 36px; the bar and SOC follow the Overview ring colors (green charging, amber at or below low SOC). "Idle" at exactly 0 W.
 * Current and power show a sign and turn green while charging.
@@ -494,4 +489,4 @@ Follows the Tanks mockup: one card per LPG tank, side by side.
 | 2026-12-27 | DC Loads built (6.3, 6.3.1), firmware 1.0.5: tile in place of the Quattro tile, its own screen when tapped, one more path (5.5). Checked in the Mac simulator; not yet on a board, and the path isn't verified on the Cerbo. 1.0.5 also carries the cloud login fix of 2026-12-25. |
 | 2026-12-27 | Fixed two memory bugs, both seen on Sabrina's display with a logging build: opening Tanks froze the display (6.2), and every update check failed (5.7). Goes out as 1.0.6. Displays on 1.0.4 or 1.0.5 can't fetch it over WiFi and need it once over USB. Confirmed on Sabrina's display: Tanks opens with both tanks, and the update check reaches GitHub ("up to date"). Installing over WiFi still to be tested. |
 | 2026-12-27 | Display Setup: recognizes a config that's already on the display and skips choosing one; says "up to date" or "needs update" (6.9). Tested with pretend displays only. No firmware change. |
-| 2026-12-27 | 1.0.7: WiFi and data link off while the screen is off; Alarms or the last page on waking (6.10, 6.11); update check before sleeping only (5.7); Time to go removed (6.4); data status line with age (5.6); reconnects start with whichever of Cerbo and VRM worked last (5.3). Tested in the simulator and with a pretend WiFi and Cerbo, not yet on a board. |
+| 2026-12-27 | 1.0.7: WiFi and data link off while the screen is off; Alarms or the last page on waking (6.10, 6.11); update check before sleeping only (5.7); share of the total on the AC and DC tiles (6.3); DC load on Battery in place of Time to go, opened by tapping the SOC ring or the DC tile, DC loads screen removed (6.3, 6.4); data status line with age (5.6); reconnects start with whichever of Cerbo and VRM worked last (5.3). Tested in the simulator and with a pretend WiFi and Cerbo, not yet on a board. |

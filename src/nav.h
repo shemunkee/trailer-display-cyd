@@ -7,7 +7,7 @@
 
 #include <lvgl.h>
 
-enum class Page { Overview, Battery, Solar, Ac, Tanks, Alarms, Settings, DcLoads, Count };  // DcLoads has no button (SPEC 6.3.1)
+enum class Page { Overview, Battery, Solar, Ac, Tanks, Alarms, Settings, Count };
 
 void nav_begin();  // builds every screen and shows Overview
 void nav_show(Page p);

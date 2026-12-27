@@ -7,7 +7,6 @@
 #include "alarms_screen.h"
 #include "battery_screen.h"
 #include "board.h"
-#include "dc_loads_screen.h"
 #include "mqtt_link.h"
 #include "nav_icons.h"
 #include "overview_screen.h"
@@ -25,7 +24,6 @@ using namespace theme;
 
 static constexpr uint32_t UPDATE_MS = 500;
 static constexpr int PAGE_COUNT = (int)Page::Count;
-static constexpr int BUTTON_COUNT = (int)Page::DcLoads;  // the pages before it have a button
 
 struct NavButton {
   lv_obj_t* btn;
@@ -34,14 +32,14 @@ struct NavButton {
 };
 
 static lv_obj_t* pages[PAGE_COUNT];
-static NavButton buttons[BUTTON_COUNT];
+static NavButton buttons[PAGE_COUNT];
 static lv_obj_t* alarmDot;
 static lv_obj_t* dataStatus;  // where the data comes from and how old it is, top right on data screens
-static lv_image_dsc_t iconDsc[BUTTON_COUNT];
+static lv_image_dsc_t iconDsc[PAGE_COUNT];
 static Page current = Page::Overview;
 static lv_timer_t* updateTimer;
 
-static const uint8_t* const ICON_DATA[BUTTON_COUNT] = {
+static const uint8_t* const ICON_DATA[PAGE_COUNT] = {
     nav_icon_home, nav_icon_battery, nav_icon_solar, nav_icon_ac, nav_icon_tanks, nav_icon_alarms, nav_icon_settings,
 };
 static bool alarmCheckDue = false;  // woke up: show Alarms once live data says there is one
@@ -64,9 +62,8 @@ void nav_show(Page p) {
     if (i == (int)p) lv_obj_remove_flag(pages[i], LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(pages[i], LV_OBJ_FLAG_HIDDEN);
   }
-  Page lit = p == Page::DcLoads ? Page::Overview : p;  // it belongs to Overview
-  for (int i = 0; i < BUTTON_COUNT; i++) {
-    bool on = i == (int)lit;
+  for (int i = 0; i < PAGE_COUNT; i++) {
+    bool on = i == (int)p;
     lv_obj_set_style_bg_opa(buttons[i].btn, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
     lv_obj_set_style_image_recolor(buttons[i].icon, lv_color_hex(on ? TEXT : MUTED), 0);
     if (on) lv_obj_remove_flag(buttons[i].bar, LV_OBJ_FLAG_HIDDEN);
@@ -131,7 +128,7 @@ static void buildBar(lv_obj_t* scr) {
   lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
   lv_obj_remove_flag(bar, LV_OBJ_FLAG_SCROLLABLE);
 
-  for (int i = 0; i < BUTTON_COUNT; i++) {
+  for (int i = 0; i < PAGE_COUNT; i++) {
     NavButton& b = buttons[i];
     b.btn = lv_obj_create(bar);
     lv_obj_remove_style_all(b.btn);
@@ -232,7 +229,6 @@ static void onUpdate(lv_timer_t*) {
   bool live = updateDataStatus(link);  // before dimming, so it keeps its color
   ui_set_dim(!live);
   overview_screen_update(d);
-  dc_loads_screen_update(d);
   battery_screen_update(d);
   solar_screen_update(d);
   ac_screen_update(d);
@@ -269,7 +265,6 @@ void nav_begin() {
 
   for (int i = 0; i < PAGE_COUNT; i++) pages[i] = makePage(scr);
   overview_screen_create(pages[(int)Page::Overview]);
-  dc_loads_screen_create(pages[(int)Page::DcLoads]);
   battery_screen_create(pages[(int)Page::Battery]);
   solar_screen_create(pages[(int)Page::Solar]);
   ac_screen_create(pages[(int)Page::Ac]);
