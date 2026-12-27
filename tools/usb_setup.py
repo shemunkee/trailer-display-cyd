@@ -253,6 +253,19 @@ def saved_name(items):
     return ""
 
 
+def saved_values(items):
+    """The board's setup values, in the form check_values returns."""
+    ns, found = namespaces(items).get("net"), {}
+    for item in items:
+        if item.ns == ns and item.key in KEYS.values():
+            if item.type == STRING:
+                found[item.key] = item.payload.rstrip(b"\0").decode("utf-8", "replace")
+            elif item.type == U16:
+                found[item.key] = struct.unpack_from("<H", item.raw, 24)[0]
+    defaults = {"mq_host": "venus.local", "mq_port": 1883}
+    return {key: found.get(key) or defaults.get(key, "") for key in KEYS.values()}
+
+
 def has_calibration(items):
     ns = namespaces(items).get("touch")
     return ns is not None and {"m", "v"} <= {item.key for item in items if item.ns == ns}

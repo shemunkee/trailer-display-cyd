@@ -75,10 +75,10 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:14px 0 0;font
 </section>
 
 <section data-step="3" hidden>
-<h2>Set it up</h2>
+<h2 id="h3">Set it up</h2>
 <dl id="check" style="margin:8px 0 12px"></dl>
 <p class="note" id="how"></p>
-<div class="actions"><button class="main" id="go" disabled>Set up display</button><button id="reinstall" hidden>Reinstall the software too</button></div>
+<div class="actions"><button class="main" id="go" disabled>Set up display</button><button id="change" hidden>Change the config</button><button id="reinstall" hidden>Reinstall the software too</button></div>
 <progress id="bar" max="100" hidden></progress>
 <p class="msg" id="m3" role="status"></p>
 <div class="actions" id="look" hidden><button id="good">The picture looks right</button><button id="bad">It's blank or garbled</button></div>
@@ -91,8 +91,9 @@ const $=id=>document.getElementById(id), key=location.hash.slice(1);
 const FIELDS=['name','wifi_ssid','wifi_password','vrm_portal_id','vrm_email','vrm_token','cerbo_address','cerbo_port','gx_username','gx_password'];
 const OTHER={cyd_ili9341:'cyd_st7789',cyd_st7789:'cyd_ili9341'};
 // profile: the chosen config, '' for a new one, null for none yet
-let displays=[], profile=null, editing=false, dirty=false, busy=false;
-let board=null, tried='', missing=0, last=null, closed=false, step=1;
+// matches: the configs that are exactly what's on the display now
+let displays=[], matches=[], profile=null, editing=false, dirty=false, busy=false;
+let board=null, tried='', missing=0, last=null, closed=false, step=1, skipped=false;
 
 async function call(path, body={}){
   let r;
@@ -110,12 +111,19 @@ function el(tag,props,...kids){ const e=Object.assign(document.createElement(tag
 const chosen=()=>displays.find(d=>d.profile===profile);
 const title=d=>d.values&&d.values.name||d.profile;
 
+const sync=r=>{ displays=r.displays; matches=r.matches };
+const kept=()=>!!board&&matches.includes(profile);
 const newer=(a,b)=>a.localeCompare(b,undefined,{numeric:true})>0;
-function latest(b){
-  const p=b.published;
-  if(!b.current) return `, ${b.ours} will be installed`;
-  if(!p) return " (couldn't check GitHub for a newer one)";
-  return newer(p,b.version)?`. ${p} is on GitHub; the display gets it over WiFi by itself`:newer(b.version,p)?`, newer than the published ${p}`:', the latest published version';
+const outdated=b=>!b.version||!!b.published&&newer(b.published,b.version);
+function software(b){
+  if(!b.software) return 'None yet';
+  return (b.version||'Unknown version')+(b.version&&!b.published?" (couldn't check GitHub for a newer one)":outdated(b)?', needs update':', up to date');
+}
+// What happens about an old version. Only software this app installs is sure to update over WiFi
+function updating(b){
+  const later=b.published&&newer(b.published,b.ours)?` After that, the display can update to ${b.published} over WiFi.`:'';
+  if(!b.current) return `This installs ${b.ours}.${later}`;
+  return outdated(b)&&b.published?`To update to ${b.published}: on the display, open Settings > Data source > Check for updates.`:'';
 }
 const rows=pairs=>pairs.flatMap(([a,b])=>[el('dt',{textContent:a}),el('dd',{textContent:b})]);
 function list(){
@@ -146,14 +154,19 @@ function ready(){
   // Without a display you can still go on to make or edit a config
   $('next').disabled=busy||step===2&&(!usable||!board||!board.ready);
   $('next').textContent=step===1&&!board?'Next, without a display →':'Next →';
-  if(step===3&&usable&&board) {
+  const same=kept(), done=!$('look').hidden||!$('morebox').hidden, show=step===3&&usable&&!!board&&!done;
+  $('h3').textContent=done?'All set':show&&same?`Keep ${title(d)}'s config?`:'Set it up';
+  $('go').hidden=$('how').hidden=$('check').hidden=done;
+  if(show){
     $('check').replaceChildren(...rows([['Display',`${board.label}, ${board.name?'now '+board.name:board.software?'no name':'new'}`],
-      ['Software',board.software?`${board.version||'Unknown version'}${latest(board)}`:`None yet, ${board.ours} will be installed`],
-      ['Config',title(d)],['WiFi',d.values.wifi_ssid],['WiFi password',d.values.wifi_password||'(none)']]));
-    $('how').textContent=board.current?'The software doesn\'t need installing, so only the config is loaded. That takes under a minute.':'Installs the software and loads the config. Takes about 3 minutes, longer the first time.';
-    $('go').textContent=board.current?`Load ${title(d)}'s config`:`Install and set up as ${title(d)}`;
+      ['Software',software(board)],['Config',title(d)+(same?', already on this display':'')],['WiFi',d.values.wifi_ssid],['WiFi password',d.values.wifi_password||'(none)']]));
+    const time=board.current?'This takes under a minute.':'This takes about 3 minutes, longer the first time.';
+    $('how').textContent=[same?'The display already has this config, so it won\'t be loaded again.':board.current?'Only the config is loaded.':'',board.current&&!same?time:'',updating(board),board.current?'':time,board.current&&outdated(board)?'If that fails, reinstall the software here first, then check again.':''].filter(Boolean).join(' ');
+    $('go').textContent=same?(board.current?'Keep it':'Keep it and update the software'):board.current?`Load ${title(d)}'s config`:`Install and set up as ${title(d)}`;
+    $('reinstall').textContent=same?'Reinstall the software':'Reinstall the software too';
   }
-  $('reinstall').hidden=step!==3||!usable||!board||!board.current;
+  $('change').hidden=!show||!same;
+  $('reinstall').hidden=!show||!board.current;
 }
 async function work(id,text,fn){
   busy=true; ready(); msg(id,text,'busy');
@@ -162,17 +175,21 @@ async function work(id,text,fn){
 }
 
 function go(n){ step=n; ready(); scrollTo(0,0) }
-$('next').onclick=()=>{ msg('m3',''); $('look').hidden=$('morebox').hidden=true; go(step+1) };
-$('back').onclick=()=>{ if(step===2&&dirty&&!confirm('Leave without saving your changes?')) return; if(step===2&&editing) choose(profile||null,false); go(step-1) };
+$('next').onclick=()=>{ msg('m3',''); $('look').hidden=$('morebox').hidden=true;
+  // Already has a saved config: skip choosing one, the last screen asks whether to keep it
+  if(step===1&&board&&board.ready&&matches.length&&!dirty){ if(!kept()) choose(matches[0],false); skipped=true; return go(3) }
+  skipped=false; go(step+1) };
+$('back').onclick=()=>{ if(step===2&&dirty&&!confirm('Leave without saving your changes?')) return; if(step===2&&editing) choose(profile||null,false); go(step===3&&skipped?1:step-1) };
+$('change').onclick=()=>{ skipped=false; msg('m2','The display has this config now. Choose another one, or press Edit.'); msg('m3',''); $('morebox').hidden=true; go(2) };
 
 // --- display: notices one being plugged in or unplugged
 async function look(port){
-  tried=port; board=null; $('look').hidden=true; $('found').textContent='Found something. Checking what it is…';
+  tried=port; board=null; matches=[]; $('look').hidden=true; $('found').textContent='Found something. Checking what it is…';
   await work('m1','This takes several seconds.',async()=>{
-    try{ board=await call('/board') }catch(e){ $('found').textContent="Couldn't read it"; throw e }
+    try{ board=await call('/board'); matches=board.matches }catch(e){ $('found').textContent="Couldn't read it"; throw e }
     $('found').textContent=board.ready?board.label:'Looks like a '+board.label;
     if(!board.ready) return msg('m1',"There's no software for this one yet, so it can't be set up. You can still make its config file.");
-    msg('m1',(board.software?`Now set up as: ${board.name||'(no name)'}\nSoftware ${board.version||'version unknown'}${latest(board)}\n`+(board.calibrated?'Its touch calibration will be kept.':'It will ask for touch calibration when it starts.')
+    msg('m1',(board.software?`Now set up as: ${board.name||'(no name)'}\nSoftware: ${software(board)}\n`+(matches.length?`Config: ${title(displays.find(d=>d.profile===matches[0])||{profile:matches[0]})}, already on this display\n`:"Config: doesn't match a saved one, so you'll choose one next\n")+(board.calibrated?'Its touch calibration will be kept.':'It will ask for touch calibration when it starts.')
       :'New display. Installing the software erases what came on it.')+`\nBoard ${board.mac}`,'ok');
   });
 }
@@ -196,8 +213,8 @@ $('again').onclick=async()=>{ try{ const {ports}=await call('/ports');
 
 // --- config
 $('pick').onchange=()=>{ const p=$('pick').value; if(dirty&&!confirm('Leave without saving your changes?')) return list(); choose(p) };
-$('reload').onclick=()=>work('m2','',async()=>{ displays=(await call('/displays')).displays; choose(chosen()?profile:null,false); msg('m2',`Found ${displays.length} saved config${displays.length===1?'':'s'}.`) });
-$('browse').onclick=()=>work('m2','Choose the file in the window that opened. It may be behind this one.',async()=>{ const r=await call('/browse'); displays=r.displays;
+$('reload').onclick=()=>work('m2','',async()=>{ sync(await call('/displays')); choose(chosen()?profile:null,false); msg('m2',`Found ${displays.length} saved config${displays.length===1?'':'s'}.`) });
+$('browse').onclick=()=>work('m2','Choose the file in the window that opened. It may be behind this one.',async()=>{ const r=await call('/browse'); sync(r);
   if(!r.profile){ list(); return msg('m2','') }
   choose(r.profile,false); const d=chosen(); if(!d.error) msg('m2',`Using ${r.profile}.conf from the config folder. A file from another folder is copied there and the original stays where it was.`,'ok') });
 $('edit').onclick=()=>choose(profile,true);
@@ -206,16 +223,17 @@ $('form').addEventListener('input',()=>{ dirty=true; msg('m2','') });
 $('form').onsubmit=e=>{ e.preventDefault(); if(busy) return; work('m2','Saving…',async()=>{
   const values={}; FIELDS.forEach(k=>values[k]=$(k).value);
   const r=await call('/save',{profile:profile||'',values});
-  displays=r.displays; choose(r.profile,false); msg('m2','Saved on this Mac.'+(board&&board.ready?' Press Next to go on.':''),'ok') }) };
+  sync(r); choose(r.profile,false); msg('m2','Saved on this Mac.'+(board&&board.ready?' Press Next to go on.':''),'ok') }) };
 $('vrm').onclick=()=>work('m2','Asking VRM…',async()=>msg('m2',(await call('/test-vrm',{profile})).message,'ok'));
 
 // --- set up
 async function setUp(target,config,model,install){
+  const load=!kept();
   $('look').hidden=$('morebox').hidden=true; last={target,config,model};
   await work('m3','Starting…',async()=>{
     $('bar').hidden=false; $('bar').removeAttribute('value');
     try{
-      await call('/setup',{profile:config.profile,mac:target.mac,port:target.port,install,model});
+      await call('/setup',{profile:config.profile,mac:target.mac,port:target.port,install,load,model});
       let s; for(;;){
         await new Promise(r=>setTimeout(r,700));
         s=await call('/progress');
@@ -225,9 +243,10 @@ async function setUp(target,config,model,install){
         if(s.percent==null) $('bar').removeAttribute('value'); else $('bar').value=s.percent;
       }
       const sure=!install||target.screen==='cyd_ili9341'&&!s.other_screen;
-      msg('m3',`Done. The display is restarting as ${title(config)}.`+(sure?'':'\nThere are two screen types. How does the picture look?'),'ok');
+      board={...target,software:true,name:config.values.name,...(install?{version:target.ours,current:true}:{})}; sync(await call('/displays'));
+      msg('m3',`Done. The display is restarting as ${title(config)}.`+(outdated(board)?'\n'+updating(board):'')+(sure?'':'\nThere are two screen types. How does the picture look?'),'ok');
       $('look').hidden=sure; $('morebox').hidden=!sure;
-      board={...target,software:true,name:config.values.name,...(install?{version:target.ours,current:true}:{})}; $('found').textContent=board.label; msg('m1',`Now set up as: ${title(config)}\nBoard ${board.mac}`,'ok');
+      $('found').textContent=board.label; msg('m1',`Now set up as: ${title(config)}\nBoard ${board.mac}`,'ok');
     } finally { $('bar').hidden=true }
   });
 }
@@ -236,13 +255,14 @@ function start(install){
   if(now&&now!==next&&!confirm(`This display is set up as ${now} now.\n\nReplace that with ${title(d)}?`)) return;
   setUp(board,d,board.screen||'cyd_ili9341',install);
 }
-$('go').onclick=()=>start(!board.current);
+$('go').onclick=()=>{ if(!kept()||!board.current) return start(!board.current);
+  msg('m3','Nothing on the display was changed.'+(outdated(board)?'\n'+updating(board):''),'ok'); $('morebox').hidden=false; ready() };
 $('reinstall').onclick=()=>start(true);
-$('good').onclick=()=>{ $('look').hidden=true; $('morebox').hidden=false; board={...board,screen:last.model}; msg('m3','Great, all done.','ok') };
+$('good').onclick=()=>{ $('look').hidden=true; $('morebox').hidden=false; board={...board,screen:last.model}; msg('m3','Great, all done.','ok'); ready() };
 $('bad').onclick=()=>{ if(!board||board.mac!==last.target.mac){ $('look').hidden=true; return msg('m3','Plug that display back in and wait for it to be found, then set it up again.','err') }
   board={...board,screen:OTHER[last.model]}; setUp(board,last.config,OTHER[last.model],true) };
 $('more').onclick=()=>{ choose(null,false); $('morebox').hidden=true; board=null; $('found').textContent='Unplug this display and plug in the next one.'; msg('m1','Or press Refresh to set up the same one again.'); go(1) };
 $('quit').onclick=()=>{ if(!dirty||confirm('Quit without saving your changes?')) work('m3','',async()=>{ await call('/quit'); closed=true; dirty=false; document.querySelector('main').replaceChildren(el('h1',{textContent:'Display Setup is closed'}),el('p',{textContent:'You can close this tab.'})) }).catch(()=>{}) };
 addEventListener('beforeunload',e=>{ if(dirty||busy) e.preventDefault() });
-(async()=>{ try{ displays=(await call('/displays')).displays; choose(null,false); watch() }catch(e){ msg('m1',e.message,'err') } })();
+(async()=>{ try{ sync(await call('/displays')); choose(null,false); watch() }catch(e){ msg('m1',e.message,'err') } })();
 </script></body></html>

@@ -101,12 +101,12 @@ class Tests(unittest.TestCase):
             with self.assertRaises(usb.SetupError):
                 app.test_vrm("test-unit", get)
 
-    def run_job(self, board, mac, installer, install=True):
+    def run_job(self, board, mac, installer, install=True, load=True):
         self.dir.mkdir(exist_ok=True)
         job = app.Job()
         job.lock.acquire()
         with contextlib.redirect_stdout(io.StringIO()):
-            job.run(base.values(), mac, "fake", install, app.find_model("cyd_ili9341"),
+            job.run(base.values() if load else None, mac, "fake", install, app.find_model("cyd_ili9341"),
                     lambda port, folder: board, installer, lambda b: ("cyd_st7789", "1.0.5"))
         self.assertFalse(job.lock.locked())
         return job.state
@@ -130,6 +130,31 @@ class Tests(unittest.TestCase):
         self.assertTrue(state["done"] and not state["other_screen"])
         installer.assert_not_called()
         self.assertEqual(board.writes, 1)
+
+    def test_keeping_the_config_updates_only_the_software(self):
+        board, installer = self.board(), mock.Mock()
+        self.assertTrue(self.run_job(board, board.mac, installer, True, False)["done"])
+        installer.assert_called_once()
+        self.assertEqual(board.writes, 0)
+
+    def test_finds_the_config_on_the_display(self):
+        app.save_display("", FORM)
+        app.save_display("", {**FORM, "name": "Other"})
+        loaded = usb.check_values(usb.load_conf("test-unit")[0])
+        items = usb.parse_nvs(usb.build_nvs(usb.merge(base.board_items(), loaded), base.SIZE))
+        saved = usb.saved_values(items)
+        self.assertEqual(saved, loaded)
+        self.assertEqual(app.matching(saved), ["test-unit"])
+        for key, value in saved.items():  # one difference is enough
+            self.assertEqual(app.matching({**saved, key: 1884 if key == "mq_port" else value + "x"}), [])
+        self.assertEqual(app.matching(None), [])
+        (self.dir / "broken.conf").write_text("nonsense")
+        (self.dir / "broken.conf").chmod(0o600)
+        self.assertEqual(app.matching(saved), ["test-unit"])
+        app.save_display("test-unit", {**FORM, "wifi_password": "changed-since"})
+        self.assertEqual(app.matching(saved), [])
+        blank = usb.saved_values([])
+        self.assertEqual((blank["mq_host"], blank["mq_port"], blank["wf_ssid"]), ("venus.local", 1883, ""))
 
     def test_versions(self):
         for found, published, ours, same in (
