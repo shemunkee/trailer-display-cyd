@@ -26,6 +26,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import zlib
 from pathlib import Path
 
@@ -284,6 +285,15 @@ def list_ports(python):
     return subprocess.run([python, "-c", code], capture_output=True, text=True).stdout.split()
 
 
+class UsbError(SetupError):
+    """Talking to the board failed, even after trying again."""
+
+
+# Data garbled or lost on the way, which trying again usually gets past. Not a missing or silent board.
+GLITCH = re.compile(r"received message is invalid|packet|stopped|corrupt|checksum|serial noise|timed out|"
+                    r"digest|MD5|Failed to (enter|leave|write|read)", re.I)
+
+
 class Board:
     def __init__(self, port, folder):
         self.python, self.folder = esptool_python(), Path(folder)
@@ -299,10 +309,16 @@ class Board:
 
     def esptool(self, *args, after="no-reset"):
         command = [self.python, "-m", "esptool", "--port", self.port, "--baud", "115200", "--after", after]
-        done = subprocess.run([*command, *map(str, args)], capture_output=True, text=True)
-        if done.returncode:
-            lines = (done.stdout + done.stderr).strip().splitlines()
-            raise SetupError("esptool: " + (lines[-1] if lines else "failed"))
+        for attempt in range(3):  # every command here is safe to repeat
+            done = subprocess.run([*command, *map(str, args)], capture_output=True, text=True)
+            if not done.returncode:
+                break
+            lines = re.sub(r"\x1b\[[0-9;]*m", "", done.stdout + done.stderr).split("\n")
+            lines = [line.strip() for line in lines if line.strip()]
+            error = lines[-1] if lines else "failed"
+            if attempt == 2 or not GLITCH.search(error):
+                raise UsbError(f"The USB connection to the display failed. (esptool: {error})")
+            time.sleep(1)
         found = re.search(r"MAC:\s*([0-9a-fA-F:]{17})", done.stdout)
         if found:
             self.mac = found[1]

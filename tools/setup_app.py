@@ -13,6 +13,7 @@ Installing the display software builds it from this project with PlatformIO, whi
 may download build tools. It is never given the config.
 """
 
+import getpass
 import json
 import os
 import re
@@ -23,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.request
 import webbrowser
@@ -363,6 +365,9 @@ class Job:
                     release(board)
                 found = start(board)[0] if install else None
             self.state = {"running": False, "done": True, "other_screen": bool(found) and found != model["id"]}
+        except usb.UsbError as e:  # before anything was loaded; a failed write says where the backup is instead
+            self.state = {"running": False, "error": f"{e}\nThe saved details on the display weren't changed. "
+                                                     "Close anything else using the display, check the cable, and try again."}
         except usb.SetupError as e:
             self.state = {"running": False, "error": str(e)}
         except Exception as e:  # keep the page informed; the type alone can't hold a secret
@@ -487,15 +492,46 @@ def make_server():
     return server
 
 
+def running_file():
+    return Path(tempfile.gettempdir()) / f"display-setup-{getpass.getuser()}.json"
+
+
+def close_other():
+    """Closes a copy left open earlier, since two would both use the display. Returns its link if it's busy."""
+    try:
+        other = json.loads(running_file().read_text(encoding="utf-8"))
+        port, key = int(other["port"]), str(other["key"])
+        request = urllib.request.Request(f"http://127.0.0.1:{port}/quit", b"{}", {"X-Setup-Key": key})
+        direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with direct.open(request, timeout=5):
+            pass
+        time.sleep(1)  # it lets go of the display
+    except urllib.error.HTTPError as e:
+        return f"http://127.0.0.1:{port}/#{key}" if e.code == 400 else None
+    except (OSError, ValueError, KeyError, TypeError):
+        pass  # none, or closed without tidying up
+    return None
+
+
 def main():
+    if busy := close_other():
+        print("Display Setup is already open and setting up a display. Use that one.")
+        webbrowser.open(busy)
+        return
     server = make_server()
     url = f"http://127.0.0.1:{server.server_port}/#{server.key}"
+    write_private(running_file(), json.dumps({"port": server.server_port, "key": server.key}))
     print("Display Setup is open in your browser. Keep this window open while you use it.")
     if "--no-browser" in sys.argv or not webbrowser.open(url):
         print(url)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
+        pass
+    try:  # unless a newer copy has taken over
+        if json.loads(running_file().read_text(encoding="utf-8"))["key"] == server.key:
+            running_file().unlink()
+    except (OSError, ValueError, KeyError):
         pass
     print("Display Setup is closed. You can close this window.")
 

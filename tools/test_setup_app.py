@@ -148,6 +148,13 @@ class Tests(unittest.TestCase):
             with mock.patch.object(app.subprocess, "run", return_value=mock.Mock(stdout=text)):
                 self.assertEqual(app.read_start(mock.Mock(python="p", port="x")), result)
 
+    def test_usb_failure_says_nothing_changed(self):
+        board = self.board()
+        board.read = mock.Mock(side_effect=usb.UsbError("The USB connection to the display failed."))
+        state = self.run_job(board, board.mac, mock.Mock(), False)
+        self.assertIn("weren't changed", state["error"])
+        self.assertEqual(board.writes, 0)
+
     def test_job_stops_on_other_board_or_failed_install(self):
         for mac, installer, message in (
                 ("other", mock.Mock(), "A different display is plugged in now. Check it again first."),

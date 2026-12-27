@@ -6,6 +6,7 @@ import struct
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import usb_setup as u
 
@@ -62,6 +63,27 @@ class FakeBoard:
 
 
 class Tests(unittest.TestCase):
+    def test_usb_glitches_are_retried(self):
+        bad = mock.Mock(returncode=2, stderr="", stdout="Reading\n\x1b[31mA fatal error occurred: Failed to enter flash "
+                        "download mode (result was 0105: The format of the received message is invalid)\x1b[0m\n\x1b[0m")
+        gone = mock.Mock(returncode=2, stdout="", stderr="Could not open fake, the port is busy or doesn't exist")
+        good = mock.Mock(returncode=0, stdout="MAC: 00:11:22:33:44:55\nChip type: ESP32-D0WD-V3", stderr="")
+        with mock.patch.object(u, "esptool_python", return_value="p"), mock.patch.object(u.time, "sleep"), \
+                mock.patch.object(u.subprocess, "run") as run:
+            board = u.Board("fake", ".")
+            for results, calls in (([bad, bad, good], 3), ([good], 1)):
+                run.reset_mock()
+                run.side_effect = results
+                board.esptool("read-mac")
+                self.assertEqual((run.call_count, board.mac), (calls, "00:11:22:33:44:55"))
+            for results, calls in (([bad] * 3, 3), ([gone], 1)):
+                run.reset_mock()
+                run.side_effect = results
+                with self.assertRaises(u.UsbError) as e:
+                    board.esptool("read-mac")
+                self.assertEqual(run.call_count, calls)
+                self.assertNotIn("\x1b", str(e.exception))
+
     def test_config(self):
         raw, ignored = u.parse_conf(CONF)
         self.assertEqual(ignored, ["Garmin_VRM_TOKEN"])
