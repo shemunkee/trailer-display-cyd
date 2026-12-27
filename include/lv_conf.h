@@ -13,6 +13,7 @@
 #define LV_MEM_SIZE (64U * 1024U)  // all screens built at boot (boot log prints the use). Fits since the draw buffer moved to the heap.
 
 #define LV_USE_OS LV_OS_NONE
+#define LV_USE_TJPGD 1  // JPEG, for src/photo.cpp
 #define LV_DEF_REFR_PERIOD 33
 #define LV_DPI_DEF 130
 
