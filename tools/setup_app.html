@@ -15,13 +15,8 @@ legend+*{clear:both}
 section{background:#111318;border-radius:8px;padding:16px;margin:0 0 14px}
 .note{color:#9AA0B4;font-size:14px;margin:0 0 8px}
 label{display:block;color:#C3C7D6;font-size:14px;margin:12px 0 4px}
-input:not([type=checkbox]),select{width:100%;padding:10px;border-radius:6px;border:1px solid #4A4F60;background:#000;color:#F2F2F5;font:inherit}
-.check{display:flex;gap:10px;align-items:flex-start;color:#F2F2F5;font-size:15px}
-.check input{width:18px;height:18px;margin:2px 0 0;accent-color:#7C88F7}
+input,select{width:100%;padding:10px;border-radius:6px;border:1px solid #4A4F60;background:#000;color:#F2F2F5;font:inherit}
 .row{display:flex;gap:10px}.row>div{flex:1;min-width:0}.row>.port{flex:0 0 100px}
-.saved{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.saved span{flex:1;padding:10px;border-radius:6px;background:#23262F;color:#3FCF8E}
-.saved span.off{color:#F5A524}
 button{padding:10px 14px;border:0;border-radius:6px;background:#2C303C;color:#F2F2F5;font:inherit;cursor:pointer}
 button.main{background:#7C88F7;color:#000;font-weight:600}
 button:disabled{opacity:.45;cursor:default}
@@ -30,61 +25,74 @@ button:disabled{opacity:.45;cursor:default}
 .msg{white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0 0;font-size:15px}
 .msg:empty{display:none}.err{color:#FF7A7E}.ok{color:#3FCF8E}.busy{color:#C3C7D6}
 progress{width:100%;height:10px;margin-top:12px;accent-color:#7C88F7}
+.steps{display:flex;gap:8px;list-style:none;margin:0 0 14px;padding:0;font-size:14px;color:#9AA0B4}.steps li{flex:1;border-top:3px solid #23262F;padding-top:6px}
+.steps li[aria-current]{border-color:#7C88F7;color:#F2F2F5;font-weight:600}
+.nav{display:flex;justify-content:space-between;gap:10px}
+.found{font-size:18px;font-weight:600;margin:0}
+dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:14px 0 0;font-size:15px}dt{color:#9AA0B4}dd{margin:0;overflow-wrap:anywhere}
 [hidden]{display:none!important}
 </style></head><body><main>
 <header><h1>Display Setup</h1><button id="quit">Quit</button></header>
 
-<section>
-<h2>1. Details</h2>
-<label for="pick">Display</label><select id="pick"></select>
-<form id="form" autocomplete="off">
-<label for="name">Display name</label><input id="name" maxlength="20">
+<ol class="steps"><li>1. Display</li><li>2. Config</li><li>3. Set up</li></ol>
+
+<section data-step="1">
+<h2>Display</h2>
+<p class="found" id="found" role="status">Plug in the display with a USB cable.</p>
+<p class="msg" id="m1" role="status"></p>
+<div class="actions"><button id="again">Refresh</button></div>
+</section>
+
+<section data-step="2" hidden>
+<h2>Config file</h2>
+<label for="pick">Which config should it use?</label><select id="pick"></select>
+<div class="actions" id="reloadbox"><button type="button" id="reload">Refresh list</button><button type="button" id="browse">Browse for a file…</button></div>
+<div id="summary" hidden><dl id="facts"></dl>
+<div class="actions"><button type="button" id="edit">Edit</button><button type="button" id="vrm">Test VRM login</button></div>
+<p class="note" style="margin-top:8px">The test sends the VRM token to Victron. None of your other details go online.</p></div>
+<form id="form" autocomplete="off" hidden>
+<label for="name">Display name</label><input id="name" maxlength="20" spellcheck="false">
 <fieldset><legend>Trailer WiFi</legend>
 <label for="wifi_ssid">Network name</label><input id="wifi_ssid" maxlength="32" autocapitalize="none" spellcheck="false">
-<label for="wifi_password">Password</label><div data-secret="wifi_password"></div>
+<label for="wifi_password">Password</label><input id="wifi_password" maxlength="128" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" data-1p-ignore data-lpignore="true">
 </fieldset>
 <fieldset><legend>VRM login</legend>
 <p class="note">Used when the Cerbo can't be reached directly. Use a read-only VRM user made for the display.</p>
 <label for="vrm_portal_id">Portal ID</label><input id="vrm_portal_id" maxlength="32" autocapitalize="none" spellcheck="false">
 <label for="vrm_email">Email</label><input id="vrm_email" maxlength="64" autocapitalize="none" spellcheck="false">
-<label for="vrm_token">Access token</label><div data-secret="vrm_token"></div>
+<label for="vrm_token">Access token</label><input id="vrm_token" maxlength="128" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" data-1p-ignore data-lpignore="true">
 </fieldset>
 <fieldset><legend>Cerbo</legend>
 <p class="note">Turn on MQTT access in the Cerbo's settings. Leave the address as venus.local. If that doesn't work, use the Cerbo's IP address, not the name of its WiFi.</p>
 <div class="row"><div><label for="cerbo_address">Address</label><input id="cerbo_address" maxlength="63" placeholder="venus.local" autocapitalize="none" spellcheck="false"></div>
 <div class="port"><label for="cerbo_port">Port</label><input id="cerbo_port" maxlength="5" inputmode="numeric" placeholder="1883"></div></div>
 <label for="gx_username">GX username (usually blank)</label><input id="gx_username" maxlength="32" autocapitalize="none" spellcheck="false">
-<label for="gx_password">GX password (only if the Cerbo asks for one)</label><div data-secret="gx_password"></div>
+<label for="gx_password">GX password (only if the Cerbo asks for one)</label><input id="gx_password" maxlength="128" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" data-1p-ignore data-lpignore="true">
 </fieldset>
-<div class="actions"><button class="main" id="save">Save details</button><button type="button" id="vrm">Test VRM login</button></div>
-<p class="msg" id="m1" role="status"></p>
+<div class="actions"><button class="main" id="save">Save</button><button type="button" id="cancel">Cancel</button></div>
 </form>
-</section>
-
-<section>
-<h2>2. Plug in the display</h2>
-<p class="note">Use a USB-A to USB-C cable, through an adapter or hub if needed. Plug in one display at a time.</p>
-<button id="check">Check the display</button>
 <p class="msg" id="m2" role="status"></p>
 </section>
 
-<section>
-<h2>3. Set it up</h2>
-<div id="options">
-<p class="note" id="newnote" hidden>This is a new display, so its software is installed first. That takes about 3 minutes, or longer the first time.</p>
-<label class="check" id="again" hidden><input type="checkbox" id="install"><span>Also reinstall the display's software (about 3 minutes). Leave this off to change only its details.</span></label>
-<div id="modelbox" hidden><label for="model">Screen type</label><select id="model"></select>
-<p class="note" style="margin-top:6px" id="modelnote"></p></div>
-</div>
-<div class="actions"><button class="main" id="go" disabled>Set up display</button></div>
+<section data-step="3" hidden>
+<h2>Set it up</h2>
+<dl id="check" style="margin:8px 0 12px"></dl>
+<p class="note" id="how"></p>
+<div class="actions"><button class="main" id="go" disabled>Set up display</button><button id="reinstall" hidden>Reinstall the software too</button></div>
 <progress id="bar" max="100" hidden></progress>
-<p class="msg" id="m3" role="status">Save the details and check the display first.</p>
+<p class="msg" id="m3" role="status"></p>
+<div class="actions" id="look" hidden><button id="good">The picture looks right</button><button id="bad">It's blank or garbled</button></div>
+<div class="actions" id="morebox" hidden><button id="more">Set up another display</button></div>
 </section>
+<div class="nav"><button id="back">← Back</button><button class="main" id="next">Next →</button></div>
 </main>
 <script>
 const $=id=>document.getElementById(id), key=location.hash.slice(1);
-const TEXT=['name','wifi_ssid','vrm_portal_id','vrm_email','cerbo_address','cerbo_port','gx_username'];
-let displays=[], profile='', board=null, dirty=false, busy=false, clear=new Set();
+const FIELDS=['name','wifi_ssid','wifi_password','vrm_portal_id','vrm_email','vrm_token','cerbo_address','cerbo_port','gx_username','gx_password'];
+const OTHER={cyd_ili9341:'cyd_st7789',cyd_st7789:'cyd_ili9341'};
+// profile: the chosen config, '' for a new one, null for none yet
+let displays=[], profile=null, editing=false, dirty=false, busy=false;
+let board=null, tried='', missing=0, last=null, closed=false, step=1;
 
 async function call(path, body={}){
   let r;
@@ -99,79 +107,142 @@ const LABELS={wifi_ssid:'The WiFi network name',wifi_password:'The WiFi password
 const plain=t=>t.replace(/^name can/,'The display name can').replace(/^[a-z_]+(?= )/,k=>LABELS[k]||k);
 function msg(id,text,kind=''){ $(id).textContent=text; $(id).className='msg '+kind }
 function el(tag,props,...kids){ const e=Object.assign(document.createElement(tag),props); e.append(...kids); return e }
+const chosen=()=>displays.find(d=>d.profile===profile);
+const title=d=>d.values&&d.values.name||d.profile;
 
-function secretField(box,saved){
-  const k=box.dataset.secret; clear.delete(k); box.replaceChildren(); box.className='';
-  const field=()=>{ box.className=''; clear.delete(k);
-    const i=el('input',{id:k,type:'password',maxLength:128,autocomplete:'new-password'}); box.replaceChildren(i); return i };
-  if(!saved){ field(); return }
-  box.className='saved';
-  const label=el('span',{textContent:'Saved'});
-  const change=el('button',{type:'button',id:k,textContent:'Replace',onclick(){ field().focus(); changed() }});
-  const remove=el('button',{type:'button',textContent:'Remove',onclick(){ clear.add(k); label.textContent='Will be removed when you save'; label.className='off'; remove.remove(); changed() }});
-  box.append(label,change,remove);
+const newer=(a,b)=>a.localeCompare(b,undefined,{numeric:true})>0;
+function latest(b){
+  const p=b.published;
+  if(!b.current) return `, ${b.ours} will be installed`;
+  if(!p) return " (couldn't check GitHub for a newer one)";
+  return newer(p,b.version)?`. ${p} is on GitHub; the display gets it over WiFi by itself`:newer(b.version,p)?`, newer than the published ${p}`:', the latest published version';
 }
-function show(p){
-  profile=p; dirty=false;
-  const d=displays.find(x=>x.profile===p)||{};
-  TEXT.forEach(k=>$(k).value=(d.values||{})[k]||'');
-  document.querySelectorAll('[data-secret]').forEach(b=>secretField(b,(d.saved||{})[b.dataset.secret]));
-  msg('m1',d.error||'',d.error?'err':''); ready();
-}
+const rows=pairs=>pairs.flatMap(([a,b])=>[el('dt',{textContent:a}),el('dd',{textContent:b})]);
 function list(){
-  $('pick').replaceChildren(...displays.map(d=>new Option((d.values&&d.values.name)?`${d.values.name} (${d.profile})`:d.profile,d.profile)),new Option('New display…',''));
-  $('pick').value=profile;
+  $('pick').replaceChildren(new Option('Choose one…','?'),...displays.map(d=>new Option(title(d)===d.profile?d.profile:`${title(d)} (${d.profile})`,d.profile)),new Option('Make a new one…',''));
+  $('pick').options[0].disabled=true;
+  $('pick').value=profile===null?'?':profile;
 }
-function changed(){ dirty=true; msg('m1',''); ready() }
+function choose(p,edit=p===''){
+  profile=p; editing=edit; dirty=false; $('look').hidden=true; msg('m2',''); msg('m3','');
+  const d=chosen()||{}, v=d.values||{};
+  if(edit) FIELDS.forEach(k=>$(k).value=v[k]||'');
+  if(d.error) msg('m2',plain(d.error),'err');
+  $('facts').replaceChildren(...rows([['Display name',v.name||'(none)'],['WiFi',v.wifi_ssid||'Not filled in yet'],['WiFi password',v.wifi_password||'(none)'],
+    ['VRM portal ID',v.vrm_portal_id||'(none)'],['VRM email',v.vrm_email||'(none)'],['VRM token',v.vrm_token||'(none)'],
+    ['Cerbo',(v.cerbo_address||'venus.local')+':'+(v.cerbo_port||'1883')],...(v.gx_username||v.gx_password?[['GX username',v.gx_username||'(none)'],['GX password',v.gx_password||'(none)']]:[])]));
+  list(); ready(); if(edit) $('name').focus();
+}
 function ready(){
-  const d=displays.find(x=>x.profile===profile), saved=d&&!d.error&&d.values.wifi_ssid&&!dirty;
-  $('go').disabled=busy||!saved||!board;
-  ['save','check','pick','quit','install','model'].forEach(i=>$(i).disabled=busy);
-  $('vrm').disabled=busy||!saved;
-  $('again').hidden=!board||!board.software;
-  $('newnote').hidden=!board||board.software;
-  $('modelbox').hidden=!board||!$('install').checked||board.screen==='cyd_ili9341';
-  $('go').textContent=saved&&board?`Set up as ${d.values.name||'(not named)'}`:'Set up display';
-  if(!busy&&!$('m3').dataset.keep) msg('m3',!saved?(dirty?'Save your changes first.':'Fill in and save the details first.'):!board?'Check the display first.':'');
+  const d=chosen(), usable=!editing&&d&&!d.error&&!!d.values.wifi_ssid;
+  $('form').hidden=!editing; $('summary').hidden=editing||!d||!!d.error;
+  document.querySelectorAll('button,select').forEach(b=>b.disabled=busy);
+  $('vrm').disabled=busy||!usable;
+  $('go').disabled=busy||!usable||!board||!board.ready;
+  $('reloadbox').hidden=editing;
+  document.querySelectorAll('[data-step]').forEach(x=>x.hidden=+x.dataset.step!==step);
+  document.querySelectorAll('.steps li').forEach((x,i)=>i+1===step?x.setAttribute('aria-current','step'):x.removeAttribute('aria-current'));
+  $('back').style.visibility=step>1?'':'hidden'; $('next').hidden=step===3;
+  // Without a display you can still go on to make or edit a config
+  $('next').disabled=busy||step===2&&(!usable||!board||!board.ready);
+  $('next').textContent=step===1&&!board?'Next, without a display →':'Next →';
+  if(step===3&&usable&&board) {
+    $('check').replaceChildren(...rows([['Display',`${board.label}, ${board.name?'now '+board.name:board.software?'no name':'new'}`],
+      ['Software',board.software?`${board.version||'Unknown version'}${latest(board)}`:`None yet, ${board.ours} will be installed`],
+      ['Config',title(d)],['WiFi',d.values.wifi_ssid],['WiFi password',d.values.wifi_password||'(none)']]));
+    $('how').textContent=board.current?'The software doesn\'t need installing, so only the config is loaded. That takes under a minute.':'Installs the software and loads the config. Takes about 3 minutes, longer the first time.';
+    $('go').textContent=board.current?`Load ${title(d)}'s config`:`Install and set up as ${title(d)}`;
+  }
+  $('reinstall').hidden=step!==3||!usable||!board||!board.current;
 }
 async function work(id,text,fn){
-  busy=true; delete $('m3').dataset.keep; ready(); msg(id,text,'busy');
-  try{ await fn() }catch(e){ msg(id,e.message,'err'); if(id==='m3') $('m3').dataset.keep=1 }
+  busy=true; ready(); msg(id,text,'busy');
+  try{ await fn() }catch(e){ msg(id,e.message,'err') }
   busy=false; ready();
 }
-$('form').addEventListener('input',changed);
-$('pick').onchange=()=>{ if(dirty&&!confirm('Leave without saving your changes?')){ $('pick').value=profile; return } delete $('m3').dataset.keep; show($('pick').value) };
-$('form').onsubmit=e=>{ e.preventDefault(); if(busy) return; work('m1','Saving…',async()=>{
-  const values={}; TEXT.forEach(k=>values[k]=$(k).value);
-  document.querySelectorAll('[data-secret] input').forEach(i=>values[i.id]=i.value);
-  const r=await call('/save',{profile,values,clear:[...clear]});
-  displays=r.displays; show(r.profile); list(); msg('m1','Saved.','ok') }) };
-$('vrm').onclick=()=>work('m1','Asking VRM…',async()=>msg('m1',(await call('/test-vrm',{profile})).message,'ok'));
-$('check').onclick=()=>work('m2','Looking for the display. This takes about 20 seconds…',async()=>{
-  board=null; board=await call('/board');
-  $('install').checked=!board.software;
-  $('model').value=board.screen||'cyd_ili9341';
-  $('modelnote').textContent=board.screen?'This display looks like the ST7789 type.':'This can\'t be read from a new display. Leave it as it is; you\'ll be told afterwards if it looks wrong.';
-  msg('m2',`Found ${board.software?(board.name||'a display with no name'):'a new display'} (${board.screen?$('model').selectedOptions[0].text.replace(' (most common)',''):'CYD 2.8"'}).\n`+
-    (board.software?(board.calibrated?'Its touch calibration will be kept.':'It will ask for touch calibration when it starts.')+(board.name?' Its current details will be replaced.':'')
-      :'Installing the software erases what came on it.')+`\nBoard ${board.mac}`,'ok') });
-$('install').onchange=ready;
-$('go').onclick=()=>work('m3','Starting…',async()=>{
-  $('bar').hidden=false; $('bar').removeAttribute('value');
-  try{
-    await call('/setup',{profile,mac:board.mac,port:board.port,install:$('install').checked,model:$('model').value});
-    let s; for(;;){
-      await new Promise(r=>setTimeout(r,700));
-      s=await call('/progress');
-      if(s.error) throw new Error(s.error);
-      if(s.done) break;
-      msg('m3',s.step+(s.percent==null?'…':` (${s.percent}%)`)+'\nKeep the display plugged in.','busy');
-      if(s.percent==null) $('bar').removeAttribute('value'); else $('bar').value=s.percent;
-    }
-    msg('m3','Done. The display is restarting with its new details.'+(s.other_screen?'\nIf its screen is blank or garbled, check it again, tick the reinstall box and choose the other screen type.':''),'ok'); $('m3').dataset.keep=1;
-  } finally { $('bar').hidden=true; board=null; msg('m2','') }
-});
-$('quit').onclick=()=>{ if(!dirty||confirm('Quit without saving your changes?')) work('m1','',async()=>{ await call('/quit'); dirty=false; document.querySelector('main').replaceChildren(el('h1',{textContent:'Display Setup is closed'}),el('p',{textContent:'You can close this tab.'})) }).catch(()=>{}) };
+
+function go(n){ step=n; ready(); scrollTo(0,0) }
+$('next').onclick=()=>{ msg('m3',''); $('look').hidden=$('morebox').hidden=true; go(step+1) };
+$('back').onclick=()=>{ if(step===2&&dirty&&!confirm('Leave without saving your changes?')) return; if(step===2&&editing) choose(profile||null,false); go(step-1) };
+
+// --- display: notices one being plugged in or unplugged
+async function look(port){
+  tried=port; board=null; $('look').hidden=true; $('found').textContent='Found something. Checking what it is…';
+  await work('m1','This takes several seconds.',async()=>{
+    try{ board=await call('/board') }catch(e){ $('found').textContent="Couldn't read it"; throw e }
+    $('found').textContent=board.ready?board.label:'Looks like a '+board.label;
+    if(!board.ready) return msg('m1',"There's no software for this one yet, so it can't be set up. You can still make its config file.");
+    msg('m1',(board.software?`Now set up as: ${board.name||'(no name)'}\nSoftware ${board.version||'version unknown'}${latest(board)}\n`+(board.calibrated?'Its touch calibration will be kept.':'It will ask for touch calibration when it starts.')
+      :'New display. Installing the software erases what came on it.')+`\nBoard ${board.mac}`,'ok');
+  });
+}
+async function watch(){
+  if(closed) return;
+  if(!busy) try{
+    const {ports}=await call('/ports');
+    if(busy) ; // something started while asking
+    else if(ports.length>1){ board=null; tried=''; $('found').textContent='More than one is plugged in'; msg('m1','Leave just the display you want to set up.'); ready() }
+    else if(!ports.length){
+      if(++missing>1&&(tried||board)){ board=null; tried=''; $('found').textContent='Plug in the display with a USB cable.'; msg('m1',''); if(step===3&&!$('m3').textContent) msg('m3','The display was unplugged. Plug it back in to go on.','err'); ready() }
+    } else { missing=0; if(ports[0]!==tried) await look(ports[0]) }
+  }catch(e){ msg('m1',e.message,'err') }
+  setTimeout(watch,2000);
+}
+$('again').onclick=async()=>{ try{ const {ports}=await call('/ports');
+  if(ports.length===1) return look(ports[0]);
+  tried=''; board=null; $('found').textContent=ports.length?'More than one is plugged in':'No display found'; ready();
+  msg('m1',ports.length?'Leave just the display you want to set up.':"Check that the cable carries data, not just power, and try another USB port. It's found by itself once it shows up.");
+}catch(e){ msg('m1',e.message,'err') } };
+
+// --- config
+$('pick').onchange=()=>{ const p=$('pick').value; if(dirty&&!confirm('Leave without saving your changes?')) return list(); choose(p) };
+$('reload').onclick=()=>work('m2','',async()=>{ displays=(await call('/displays')).displays; choose(chosen()?profile:null,false); msg('m2',`Found ${displays.length} saved config${displays.length===1?'':'s'}.`) });
+$('browse').onclick=()=>work('m2','Choose the file in the window that opened. It may be behind this one.',async()=>{ const r=await call('/browse'); displays=r.displays;
+  if(!r.profile){ list(); return msg('m2','') }
+  choose(r.profile,false); const d=chosen(); if(!d.error) msg('m2',`Using ${r.profile}.conf from the config folder. A file from another folder is copied there and the original stays where it was.`,'ok') });
+$('edit').onclick=()=>choose(profile,true);
+$('cancel').onclick=()=>{ if(!dirty||confirm('Leave without saving your changes?')) choose(profile||null,false) };
+$('form').addEventListener('input',()=>{ dirty=true; msg('m2','') });
+$('form').onsubmit=e=>{ e.preventDefault(); if(busy) return; work('m2','Saving…',async()=>{
+  const values={}; FIELDS.forEach(k=>values[k]=$(k).value);
+  const r=await call('/save',{profile:profile||'',values});
+  displays=r.displays; choose(r.profile,false); msg('m2','Saved on this Mac.'+(board&&board.ready?' Press Next to go on.':''),'ok') }) };
+$('vrm').onclick=()=>work('m2','Asking VRM…',async()=>msg('m2',(await call('/test-vrm',{profile})).message,'ok'));
+
+// --- set up
+async function setUp(target,config,model,install){
+  $('look').hidden=$('morebox').hidden=true; last={target,config,model};
+  await work('m3','Starting…',async()=>{
+    $('bar').hidden=false; $('bar').removeAttribute('value');
+    try{
+      await call('/setup',{profile:config.profile,mac:target.mac,port:target.port,install,model});
+      let s; for(;;){
+        await new Promise(r=>setTimeout(r,700));
+        s=await call('/progress');
+        if(s.error) throw new Error(s.error);
+        if(s.done) break;
+        msg('m3',s.step+(s.percent==null?'…':` (${s.percent}%)`)+'\nKeep the display plugged in.','busy');
+        if(s.percent==null) $('bar').removeAttribute('value'); else $('bar').value=s.percent;
+      }
+      const sure=!install||target.screen==='cyd_ili9341'&&!s.other_screen;
+      msg('m3',`Done. The display is restarting as ${title(config)}.`+(sure?'':'\nThere are two screen types. How does the picture look?'),'ok');
+      $('look').hidden=sure; $('morebox').hidden=!sure;
+      board={...target,software:true,name:config.values.name,...(install?{version:target.ours,current:true}:{})}; $('found').textContent=board.label; msg('m1',`Now set up as: ${title(config)}\nBoard ${board.mac}`,'ok');
+    } finally { $('bar').hidden=true }
+  });
+}
+function start(install){
+  const d=chosen(), now=board.name, next=d.values.name;
+  if(now&&now!==next&&!confirm(`This display is set up as ${now} now.\n\nReplace that with ${title(d)}?`)) return;
+  setUp(board,d,board.screen||'cyd_ili9341',install);
+}
+$('go').onclick=()=>start(!board.current);
+$('reinstall').onclick=()=>start(true);
+$('good').onclick=()=>{ $('look').hidden=true; $('morebox').hidden=false; board={...board,screen:last.model}; msg('m3','Great, all done.','ok') };
+$('bad').onclick=()=>{ if(!board||board.mac!==last.target.mac){ $('look').hidden=true; return msg('m3','Plug that display back in and wait for it to be found, then set it up again.','err') }
+  board={...board,screen:OTHER[last.model]}; setUp(board,last.config,OTHER[last.model],true) };
+$('more').onclick=()=>{ choose(null,false); $('morebox').hidden=true; board=null; $('found').textContent='Unplug this display and plug in the next one.'; msg('m1','Or press Refresh to set up the same one again.'); go(1) };
+$('quit').onclick=()=>{ if(!dirty||confirm('Quit without saving your changes?')) work('m3','',async()=>{ await call('/quit'); closed=true; dirty=false; document.querySelector('main').replaceChildren(el('h1',{textContent:'Display Setup is closed'}),el('p',{textContent:'You can close this tab.'})) }).catch(()=>{}) };
 addEventListener('beforeunload',e=>{ if(dirty||busy) e.preventDefault() });
-(async()=>{ try{ const r=await call('/displays'); displays=r.displays; $('model').append(...r.models.map(m=>new Option(m.label,m.id))); profile=displays.length?displays[0].profile:''; const f=displays.find(d=>d.values&&d.values.wifi_ssid); if(f) profile=f.profile; list(); show(profile) }catch(e){ msg('m1',e.message,'err') } })();
+(async()=>{ try{ displays=(await call('/displays')).displays; choose(null,false); watch() }catch(e){ msg('m1',e.message,'err') } })();
 </script></body></html>

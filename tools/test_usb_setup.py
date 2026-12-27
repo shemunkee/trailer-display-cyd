@@ -52,6 +52,8 @@ class FakeBoard:
         self.broken, self.writes = broken, 0
 
     def read(self, offset, size):
+        if (offset, size) == (0x8000, 0x6000):  # table and saved values in one go
+            return self.flash[0x8000].ljust(0x1000, b"\xff") + self.flash[0x9000]
         return self.flash[offset]
 
     def write(self, offset, data):

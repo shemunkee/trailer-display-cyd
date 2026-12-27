@@ -58,7 +58,7 @@ After flashing, the board asks for touch calibration (tap the center of each tar
 
 ### Display Setup (Mac)
 
-The easy way to do all of this: double-click `tools/Display Setup.command`. Fill in the display's details, plug it in, and press **Set up**. It can install the software too. Your details stay in `~/.config/trailer-display/` on your computer.
+The easy way to do all of this: double-click `tools/Display Setup.command`. Plug in the display, press **Next**, pick a config or make a new one, press **Next**, then **Set up**. It installs the software and loads the config. Your details stay in `~/.config/trailer-display/` on your computer.
 
 ### Loading the setup over USB
 

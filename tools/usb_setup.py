@@ -279,6 +279,11 @@ def esptool_python():
     raise SetupError("esptool not found. Install PlatformIO, or run: pip install esptool")
 
 
+def list_ports(python):
+    code = "from serial.tools import list_ports as l\nfor p in l.comports():\n if p.vid: print(p.device)"
+    return subprocess.run([python, "-c", code], capture_output=True, text=True).stdout.split()
+
+
 class Board:
     def __init__(self, port, folder):
         self.python, self.folder = esptool_python(), Path(folder)
@@ -286,9 +291,7 @@ class Board:
         self.mac, self.chip = "?", "?"
 
     def find_port(self):
-        code = "from serial.tools import list_ports as l\nfor p in l.comports():\n if p.vid: print(p.device)"
-        done = subprocess.run([self.python, "-c", code], capture_output=True, text=True)
-        ports = done.stdout.split()
+        ports = list_ports(self.python)
         if len(ports) != 1:
             found = ", ".join(ports) or "none"
             raise SetupError(f"Expected one USB serial port, found: {found}. Plug in one board, or give --port.")
@@ -333,7 +336,7 @@ def save_backup(path, data):
         f.write(data)
 
 
-def update_board(board, values, dry_run=False, confirm=input, backup_dir=CONF_DIR):
+def update_board(board, values, dry_run=False, confirm=input, backup_dir=None):
     offset, size = find_nvs(board.read(0x8000, 0xC00))
     before = board.read(offset, size)
     items = parse_nvs(before)
@@ -347,7 +350,7 @@ def update_board(board, values, dry_run=False, confirm=input, backup_dir=CONF_DI
     if confirm(f"Set this board up as {values['name'] or '(not named)'}? [y/N] ").strip().lower() not in ("y", "yes"):
         print("Nothing was changed.")
         return False
-    backup = backup_dir / f"backup-{board.mac.replace(':', '')}.bin"
+    backup = (backup_dir or CONF_DIR) / f"backup-{board.mac.replace(':', '')}.bin"
     save_backup(backup, before)
     try:
         board.write(offset, image)

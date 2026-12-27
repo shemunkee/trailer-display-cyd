@@ -36,22 +36,46 @@ class Tests(unittest.TestCase):
         self.assertEqual((self.dir / "test-unit.conf").stat().st_mode & 0o077, 0)
         with self.assertRaises(usb.SetupError):
             app.save_display("", FORM)
-        listed = json.dumps(app.list_displays())
-        for secret in ("odd#pass", "faketoken999"):
-            self.assertNotIn(secret, listed)
+        shown = app.list_displays()[0]["values"]  # in full, so a wrong one can be spotted
+        self.assertEqual((shown["wifi_password"], shown["vrm_token"]), (FORM["wifi_password"], "faketoken999"))
 
-    def test_edit_keeps_secrets_comments_and_other_keys(self):
+    def test_edit_keeps_comments_and_other_keys(self):
         self.dir.mkdir()
         path = self.dir / "me.conf"
         path.write_text("# mine\nwifi_ssid=Old\nwifi_password=oldpassword\nCYD_VRM_TOKEN=tok1\nGarmin_VRM_TOKEN=tok2\n")
         path.chmod(0o600)
-        app.save_display("me", {"wifi_ssid": "New"})
+        app.save_display("me", {**app.list_displays()[0]["values"], "wifi_ssid": "New"})
         text = path.read_text()
         for line in ("# mine", "wifi_ssid=New", "wifi_password=oldpassword", "CYD_VRM_TOKEN=tok1", "Garmin_VRM_TOKEN=tok2"):
             self.assertIn(line, text.splitlines())
-        app.save_display("me", {"wifi_ssid": "New", "vrm_token": "tok3"}, ["wifi_password"])
+        app.save_display("me", {"wifi_ssid": "New", "vrm_token": "tok3"})
         values, _ = usb.load_conf("me")
         self.assertEqual((values["wifi_password"], values["vrm_token"]), ("", "tok3"))
+
+    def test_import(self):
+        other = self.dir.parent / "elsewhere"
+        other.mkdir()
+        source = other / "My Trailer!.txt"
+        source.write_text("# note\nwifi_ssid=Fake Net\nwifi_password=fakepass123\n")
+        source.chmod(0o644)
+        self.assertEqual(app.import_config(source), "My-Trailer")
+        copy = self.dir / "My-Trailer.conf"
+        self.assertEqual(copy.read_text(), source.read_text())
+        self.assertEqual((copy.stat().st_mode & 0o077, source.stat().st_mode & 0o777), (0, 0o644))
+        self.assertEqual(app.import_config(source), "My-Trailer")  # same file again
+        self.assertEqual(app.import_config(copy), "My-Trailer")  # picked from the config folder itself
+        source.write_text("wifi_ssid=Changed\n")
+        self.assertEqual(app.import_config(source), "My-Trailer-2")  # never replaces a different one
+        self.assertIn("Fake Net", copy.read_text())
+        before = sorted(p.name for p in self.dir.iterdir())
+        for bad in (b"\xff\xfe\x00", b"hello=1\n", b"sekrit-line\n", b"wifi_ssid=x\n" * 9000):
+            source.write_bytes(bad)
+            with self.assertRaises(usb.SetupError) as e:
+                app.import_config(source)
+            self.assertNotIn("sekrit", str(e.exception))
+        with self.assertRaises(usb.SetupError):
+            app.import_config(other / "gone.conf")
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), before)
 
     def test_bad_input_changes_nothing(self):
         app.save_display("", FORM)
@@ -77,13 +101,13 @@ class Tests(unittest.TestCase):
             with self.assertRaises(usb.SetupError):
                 app.test_vrm("test-unit", get)
 
-    def run_job(self, board, mac, install=False, installer=None):
+    def run_job(self, board, mac, installer, install=True):
         self.dir.mkdir(exist_ok=True)
         job = app.Job()
         job.lock.acquire()
         with contextlib.redirect_stdout(io.StringIO()):
             job.run(base.values(), mac, "fake", install, app.find_model("cyd_ili9341"),
-                    lambda port, folder: board, installer, lambda b: "cyd_st7789")
+                    lambda port, folder: board, installer, lambda b: ("cyd_st7789", "1.0.5"))
         self.assertFalse(job.lock.locked())
         return job.state
 
@@ -94,27 +118,56 @@ class Tests(unittest.TestCase):
 
     def test_job(self):
         board, installer = self.board(), mock.Mock()
-        state = self.run_job(board, board.mac, True, installer)
+        state = self.run_job(board, board.mac, installer)
         self.assertTrue(state["done"] and state["other_screen"])
         installer.assert_called_once_with("cyd_ili9341", "fake", mock.ANY)
         self.assertEqual(board.writes, 1)
         board.restart.assert_called_once()
+
+    def test_job_without_install_only_loads_the_config(self):
+        board, installer = self.board(), mock.Mock()
+        state = self.run_job(board, board.mac, installer, False)
+        self.assertTrue(state["done"] and not state["other_screen"])
+        installer.assert_not_called()
+        self.assertEqual(board.writes, 1)
+
+    def test_versions(self):
+        for found, published, ours, same in (
+                ("1.0.4", "1.0.4", "1.0.4", True), ("1.0.3", "1.0.4", "1.0.4", False), ("1.0.10", "1.0.9", "1.0.9", True),
+                ("1.0.4", "1.0.4", "1.0.5", True),  # 1.0.5 isn't published yet
+                ("1.0.4", "1.0.5", "1.0.4", True),  # this project can't install 1.0.5, WiFi can
+                ("1.0.4", "1.0.5", "1.0.5", False), ("1.0.4", None, "1.0.4", True), ("1.0.3", None, "1.0.4", False),
+                (None, "1.0.4", "1.0.4", False)):
+            self.assertIs(app.up_to_date(found, published, ours), same)
+        for body, version in ((b'{"version":"1.0.4","builds":{}}', "1.0.4"), (b'{"version":"odd"}', None), (b"<html>", None)):
+            self.assertEqual(app.published_version(lambda request, timeout: io.BytesIO(body)), version)
+        self.assertIsNone(app.published_version(mock.Mock(side_effect=OSError)))
+        self.assertRegex(app.from_version_h("FW_VERSION"), r"^\d+\.\d+\.\d+$")
+        log = "OTA: firmware 1.0.4 (cyd_ili9341) in app0\nDisplay: built for ILI9341, panel ID read 0x9341 (ok)\n"
+        for text, result in ((log, ("cyd_ili9341", "1.0.4")), ("noise", (None, None))):
+            with mock.patch.object(app.subprocess, "run", return_value=mock.Mock(stdout=text)):
+                self.assertEqual(app.read_start(mock.Mock(python="p", port="x")), result)
 
     def test_job_stops_on_other_board_or_failed_install(self):
         for mac, installer, message in (
                 ("other", mock.Mock(), "A different display is plugged in now. Check it again first."),
                 (None, mock.Mock(side_effect=usb.SetupError("no")), "no")):
             board = self.board()
-            self.assertEqual(self.run_job(board, mac or board.mac, True, installer)["error"], message)
+            self.assertEqual(self.run_job(board, mac or board.mac, installer)["error"], message)
             self.assertEqual(board.writes, 0)
             board.restart.assert_called_once()
 
     def test_wrong_model_is_refused(self):
         board, installer = self.board(), mock.Mock()
         board.chip = "ESP32-S3"
-        self.assertIn("isn't for it", self.run_job(board, board.mac, True, installer)["error"])
+        self.assertIn("isn't for it", self.run_job(board, board.mac, installer)["error"])
         installer.assert_not_called()
         self.assertEqual(board.writes, 0)
+        screen = mock.Mock()
+        info = app.look_at_board(lambda port, folder: board, screen)  # recognized, but no software for it yet
+        self.assertEqual((info["label"], info["ready"], info["software"]), ("Waveshare 4.3B", False, False))
+        screen.assert_not_called()
+        board.chip = "ESP32-C3"
         with self.assertRaises(usb.SetupError):
             app.look_at_board(lambda port, folder: board)
         for model in ("nonsense", None):
@@ -122,7 +175,7 @@ class Tests(unittest.TestCase):
                 app.find_model(model)
 
     def test_look_at_board(self):
-        board, screen = self.board(), mock.Mock(return_value="cyd_ili9341")
+        board, screen = self.board(), mock.Mock(return_value=("cyd_ili9341", "1.0.4"))
         info = app.look_at_board(lambda port, folder: board, screen)  # a partition table that isn't ours
         self.assertEqual((info["software"], info["screen"]), (False, None))
         screen.assert_not_called()
@@ -132,7 +185,25 @@ class Tests(unittest.TestCase):
         info = app.look_at_board(lambda port, folder: board, screen)
         self.assertEqual((info["software"], info["name"], info["calibrated"], info["screen"]),
                          (True, "Old", True, "cyd_ili9341"))
+        self.assertEqual(info["version"], "1.0.4")
+        self.assertEqual(board.restart.call_count, 1)  # only for the first one: the start log restarts it by itself
         self.assertEqual(board.writes, 0)
+
+    def test_install_gets_no_config_and_sends_no_reports(self):
+        app.save_display("", FORM)
+        process = mock.Mock(stdout=iter(["Writing at 0x00010000... (50 %)\n"]), wait=lambda: 0)
+        with mock.patch.object(app.subprocess, "Popen", return_value=process) as popen, \
+                mock.patch.object(app, "find_pio", return_value="pio"):
+            app.install_software("cyd_ili9341", "fake", mock.Mock())
+        self.assertEqual(popen.call_args.kwargs["env"]["PLATFORMIO_SETTING_ENABLE_TELEMETRY"], "No")
+        for secret in ("odd#pass", "faketoken999", "Fake Net"):
+            self.assertNotIn(secret, repr(popen.call_args))
+
+    def test_page_keeps_secrets_from_the_browser(self):
+        page = app.PAGE.read_text(encoding="utf-8")
+        self.assertNotIn("type:'password'", page)  # browsers offer to save and sync those
+        self.assertNotIn('type="password"', page)
+        self.assertNotRegex(page, r"https?://")
 
     def test_chip_names(self):
         board = object.__new__(usb.Board)
@@ -165,8 +236,8 @@ class Tests(unittest.TestCase):
         self.assertNotIn(server.key, page)
         status, body = ask("POST", "/displays", {"X-Setup-Key": server.key})
         self.assertEqual(status, 200)
-        self.assertIn("Fake Net", body)
-        self.assertNotIn("faketoken999", body)
+        self.assertIn("faketoken999", body)
+        self.assertNotIn("faketoken999", page)
 
 
 if __name__ == "__main__":

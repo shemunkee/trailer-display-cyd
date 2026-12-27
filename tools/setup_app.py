@@ -1,13 +1,16 @@
-"""Display Setup: fill in a display's details, then set it up over USB (SPEC.md 6.9).
+"""Display Setup: plug in a display, pick or make its config, set it up over USB (SPEC.md 6.9).
 Double-click "tools/Display Setup.command", or from the project folder:
     python tools/setup_app.py
 
 Opens a page in your browser, served only to this computer. Details are saved in
-~/.config/trailer-display/<name>.conf, readable only by you. Saved passwords and
-tokens are never sent back to the page. "Test VRM login" sends the token to
-Victron's own server; nothing else leaves the computer.
+~/.config/trailer-display/<name>.conf, readable only by you. The page shows them
+in full, passwords and tokens included. "Test VRM login" sends the token to
+Victron's own server, only when you press it. Otherwise a config goes from its
+file to the plugged-in display and nowhere else. The app also asks GitHub for the
+latest release's version number, and sends nothing with that.
 
-Installing the display software builds it from this project, so it needs PlatformIO.
+Installing the display software builds it from this project with PlatformIO, which
+may download build tools. It is never given the config.
 """
 
 import json
@@ -23,6 +26,7 @@ import threading
 import urllib.error
 import urllib.request
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -30,13 +34,14 @@ import usb_setup as usb
 
 ROOT = Path(__file__).resolve().parent.parent
 PAGE = Path(__file__).with_name("setup_app.html")
-SECRETS = ("wifi_password", "gx_password", "vrm_token")
 # Displays the app can set up (SPEC.md 2.1). The chip tells them apart; the CYD's two screen types
 # need its running software to ask the screen. A new board type gets a row here; id is its PlatformIO env.
 MODELS = [
     {"id": "cyd_ili9341", "chip": "ESP32", "label": 'CYD 2.8" with the ILI9341 screen (most common)'},
     {"id": "cyd_st7789", "chip": "ESP32", "label": 'CYD 2.8" with the ST7789 screen'},
 ]
+# What to call a plugged-in display. An ESP32-S3 is the 4.3B's chip, but other boards use it too, so the page says "looks like".
+CHIPS = {"ESP32": 'CYD 2.8"', "ESP32-S3": 'Waveshare 4.3B'}
 VRM_API = "https://vrmapi.victronenergy.com/v2"
 
 
@@ -56,9 +61,7 @@ def list_displays():
         except usb.SetupError as e:
             out.append({"profile": path.stem, "error": str(e)})
             continue
-        out.append({"profile": path.stem,
-                    "values": {k: values.get(k, "") for k in usb.KEYS if k not in SECRETS},
-                    "saved": {k: bool(values.get(k)) for k in SECRETS}})
+        out.append({"profile": path.stem, "values": {k: values.get(k, "") for k in usb.KEYS}})
     return out
 
 
@@ -84,28 +87,7 @@ def conf_text(old, values):
     return "\n".join(lines) + "\n"
 
 
-def save_display(profile, form, clear=()):
-    """Saves the form and returns the profile. A blank secret keeps the saved one unless it's in clear."""
-    form = {k: str(form.get(k) or "") for k in usb.KEYS}
-    values = {k: v if k in SECRETS else v.strip() for k, v in form.items()}
-    values["vrm_token"] = values["vrm_token"].strip().removeprefix("Token ").strip()
-    if profile:
-        path = conf_path(profile)
-        saved, _ = usb.load_conf(profile)
-        old = path.read_text(encoding="utf-8")
-        for key in SECRETS:
-            if not values[key] and key not in clear:
-                values[key] = saved.get(key, "")
-    else:
-        if not values["name"]:
-            raise usb.SetupError("Give the display a name first.")
-        usb.check_values(values)
-        profile, old = re.sub(r"[ -]+", "-", values["name"].lower()).strip("-"), ""
-        path = conf_path(profile)
-        if path.exists():
-            raise usb.SetupError(f"There's already a saved display called {profile}. Choose it from the list.")
-    usb.check_values(values)
-    text = conf_text(old, values)
+def write_private(path, text):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd, temp = tempfile.mkstemp(dir=path.parent, prefix=".saving-")  # made readable only by you
     try:
@@ -115,6 +97,66 @@ def save_display(profile, form, clear=()):
     except BaseException:
         Path(temp).unlink(missing_ok=True)
         raise
+
+
+def save_display(profile, form):
+    """Saves the form, blanks included, and returns the profile."""
+    form = {k: str(form.get(k) or "") for k in usb.KEYS}
+    values = {k: v if k in ("wifi_password", "gx_password") else v.strip() for k, v in form.items()}
+    values["vrm_token"] = values["vrm_token"].strip().removeprefix("Token ").strip()
+    if profile:
+        path = conf_path(profile)
+        usb.load_conf(profile)  # refuses a missing or shared file
+        old = path.read_text(encoding="utf-8")
+    else:
+        if not values["name"]:
+            raise usb.SetupError("Give the display a name first.")
+        usb.check_values(values)
+        profile, old = re.sub(r"[ -]+", "-", values["name"].lower()).strip("-"), ""
+        path = conf_path(profile)
+        if path.exists():
+            raise usb.SetupError(f"There's already a saved display called {profile}. Choose it from the list.")
+    usb.check_values(values)
+    write_private(path, conf_text(old, values))
+    return profile
+
+
+PICK_FILE = """tell me to activate
+POSIX path of (choose file with prompt "Choose a display's config file")"""
+
+
+def pick_file():
+    """Shows the Mac's own file picker. Returns the chosen path, or None if cancelled."""
+    if sys.platform != "darwin":
+        raise usb.SetupError("Choosing a file works only on a Mac. Copy it into the config folder and press Refresh list.")
+    done = subprocess.run(["osascript", "-e", PICK_FILE], capture_output=True, text=True)
+    if done.returncode:
+        if "-128" in done.stderr:  # Cancel
+            return None
+        raise usb.SetupError("Couldn't open the file picker.")
+    return Path(done.stdout.removesuffix("\n"))
+
+
+def import_config(source):
+    """Copies a config from anywhere into the config folder, readable only by you. The original stays as it is."""
+    try:
+        if source.stat().st_size > 64 * 1024:
+            raise usb.SetupError("That file is too big to be a display's config.")
+        text = source.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        raise usb.SetupError("That isn't a text file, so it can't be a display's config.") from None
+    except OSError:
+        raise usb.SetupError("Couldn't open that file. macOS may be blocking Terminal from its folder.") from None
+    if "wifi_ssid" not in usb.parse_conf(text)[0]:
+        raise usb.SetupError("That doesn't look like a display's config. It needs a wifi_ssid line.")
+    base = re.sub(r"[^A-Za-z0-9_-]+", "-", source.stem).strip("-") or "display"
+    profile, number = base, 1
+    while (path := conf_path(profile)).exists():
+        if path.samefile(source) or path.read_text(encoding="utf-8") == text:
+            return profile  # already here
+        number += 1
+        profile = f"{base}-{number}"
+    write_private(path, text)
     return profile
 
 
@@ -181,32 +223,66 @@ while time.time() < end and not (b"panel ID read" in log and log.endswith(b"\\n"
 sys.stdout.write(log.decode("utf-8", "replace"))"""
 
 
-def read_screen(board):
-    """Restarts the display and returns the screen its software found: a CYD model id, or None if it didn't say."""
+def from_version_h(name):
+    return re.search(rf'#define {name} "([^"]+)"', (ROOT / "include" / "version.h").read_text(encoding="utf-8"))[1]
+
+
+def published_version(get=urllib.request.urlopen):
+    """The latest release's version on GitHub, or None if it can't be read."""
+    url = f"https://github.com/{from_version_h('OTA_REPO')}/releases/latest/download/manifest.json"
+    try:
+        with get(urllib.request.Request(url, headers={"User-Agent": "display-setup"}), timeout=8) as reply:
+            version = str(json.loads(reply.read(4096))["version"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return version if numbers(version) else None
+
+
+def numbers(version):
+    return re.fullmatch(r"\d+\.\d+\.\d+", version or "") and [int(n) for n in version.split(".")]
+
+
+def up_to_date(found, published, ours):
+    """True if installing wouldn't help: the display has the published version or newer, or already
+    has all this project can install (it then gets the published one over WiFi by itself)."""
+    return bool(numbers(found)) and numbers(found) >= min(numbers(published or ours), numbers(ours))
+
+
+def read_start(board):
+    """Restarts the display and returns what its software reports: (screen as a CYD model id, version), or None for each."""
     try:
         done = subprocess.run([board.python, "-c", START_LOG, board.port], capture_output=True, text=True, timeout=20)
     except subprocess.TimeoutExpired:
-        return None
-    found = re.search(r"panel ID read 0x([0-9A-F]{4})", done.stdout)
-    return found and ("cyd_ili9341" if found[1] == "9341" else "cyd_st7789")
+        return None, None
+    screen = re.search(r"panel ID read 0x([0-9A-F]{4})", done.stdout)
+    version = re.search(r"OTA: firmware (\d+\.\d+\.\d+) ", done.stdout)
+    return screen and ("cyd_ili9341" if screen[1] == "9341" else "cyd_st7789"), version and version[1]
 
 
-def look_at_board(make_board=usb.Board, screen=read_screen):
+def look_at_board(make_board=usb.Board, start=read_start):
     with tempfile.TemporaryDirectory() as folder:
         board = make_board(None, folder)
+        restarted = False
         try:
-            table = board.read(0x8000, 0xC00)
-            if board.chip not in {model["chip"] for model in MODELS}:
-                raise usb.SetupError(f"This display has an {board.chip} chip. There's no software for that one yet.")
-            info = {"mac": board.mac, "port": board.port, "software": our_layout(table),
-                    "name": "", "calibrated": False, "screen": None}
+            # One read for the partition table and, right after it in our layout, the saved values.
+            # Every separate read costs a new connection of several seconds.
+            flash = board.read(0x8000, 0x6000)
+            table = flash[:0xC00]
+            if board.chip not in CHIPS:
+                raise usb.SetupError(f"This has an {board.chip} chip, so it isn't a display this app knows.")
+            ready = board.chip in {model["chip"] for model in MODELS}  # is there software for it yet?
+            info = {"mac": board.mac, "port": board.port, "label": CHIPS[board.chip], "ready": ready,
+                    "software": ready and our_layout(table), "name": "", "calibrated": False, "screen": None,
+                    "version": None, "ours": from_version_h("FW_VERSION"), "published": None, "current": False}
             if info["software"]:
-                items = usb.parse_nvs(board.read(*usb.find_nvs(table)))
+                offset, size = usb.find_nvs(table)
+                items = usb.parse_nvs(flash[offset - 0x8000:offset - 0x8000 + size])
                 info.update(name=usb.saved_name(items), calibrated=usb.has_calibration(items))
+                restarted = True  # reading the start log restarts the display
+                info["screen"], info["version"] = start(board)
         finally:
-            release(board)
-        if info["software"]:
-            info["screen"] = screen(board)
+            if not restarted:
+                release(board)
         return info
 
 
@@ -231,7 +307,8 @@ def find_pio():
 
 def install_software(env, port, progress):
     command = [find_pio(), "run", "-d", str(ROOT), "-e", env, "-t", "upload", "--upload-port", port]
-    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    quiet = {**os.environ, "PLATFORMIO_SETTING_ENABLE_TELEMETRY": "No"}  # no usage reports
+    process = subprocess.Popen(command, env=quiet, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                text=True, encoding="utf-8", errors="replace")
     last, big = [], False
     for line in process.stdout:  # universal newlines: esptool's progress updates arrive as lines too
@@ -266,7 +343,7 @@ class Job:
         threading.Thread(target=self.run, args=(values, mac, port, install, model)).start()
 
     def run(self, values, mac, port, install, model, make_board=usb.Board, installer=install_software,
-            screen=read_screen):
+            start=read_start):
         try:
             with tempfile.TemporaryDirectory() as folder:
                 board = make_board(port, folder)
@@ -284,7 +361,7 @@ class Job:
                         raise usb.SetupError("A different display is plugged in now. Nothing was loaded.")
                 finally:
                     release(board)
-                found = screen(board) if install else None
+                found = start(board)[0] if install else None
             self.state = {"running": False, "done": True, "other_screen": bool(found) and found != model["id"]}
         except usb.SetupError as e:
             self.state = {"running": False, "error": str(e)}
@@ -349,35 +426,47 @@ def do_board(server, body):
     if not server.job.lock.acquire(blocking=False):
         raise usb.SetupError("The display is busy. Wait for it to finish.")
     try:
-        return look_at_board()
+        with ThreadPoolExecutor(1) as pool:  # asks GitHub while the display is being read
+            published = pool.submit(published_version)
+            info = look_at_board()
+            info["published"] = published.result()
+        info["current"] = info["software"] and up_to_date(info["version"], info["published"], info["ours"])
+        return info
     finally:
         server.job.lock.release()
 
 
 def do_save(server, body):
-    form, clear = body.get("values"), body.get("clear")
-    profile = save_display(str(body.get("profile") or ""), form if isinstance(form, dict) else {},
-                           clear if isinstance(clear, list) else ())
+    form = body.get("values")
+    profile = save_display(str(body.get("profile") or ""), form if isinstance(form, dict) else {})
+    return {"profile": profile, "displays": list_displays()}
+
+
+def do_browse(server, body):
+    source = pick_file()
+    profile = import_config(source) if source else None
     return {"profile": profile, "displays": list_displays()}
 
 
 def do_setup(server, body):
     server.job.start(str(body.get("profile") or ""), str(body.get("mac")), str(body.get("port")),
-                     body.get("install") is True, find_model(body.get("model")))
+                     body.get("install") is not False, find_model(body.get("model")))
     return {}
 
 
 def do_quit(server, body):
     if server.job.state["running"]:
         raise usb.SetupError("Wait for the display to finish first.")
-    threading.Thread(target=server.shutdown).start()
+    threading.Timer(0.5, server.shutdown).start()  # after the page has its answer
     return {}
 
 
 ACTIONS = {
-    "/displays": lambda server, body: {"displays": list_displays(), "models": MODELS},
+    "/displays": lambda server, body: {"displays": list_displays()},
     "/save": do_save,
+    "/browse": do_browse,
     "/test-vrm": lambda server, body: {"message": test_vrm(str(body.get("profile") or ""))},
+    "/ports": lambda server, body: {"ports": usb.list_ports(usb.esptool_python())},
     "/board": do_board,
     "/setup": do_setup,
     "/progress": lambda server, body: server.job.state,
