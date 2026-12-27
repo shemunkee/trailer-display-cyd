@@ -326,6 +326,10 @@ Follows the Tanks mockup: one card per LPG tank, side by side.
 * Temperature screens (tanks were built in 1.0.4, see 6.12)
 * Battery power and charging
   * Show the display's own battery (added 2026-12-25). If a battery is plugged into the display, show how much power it has left. With no battery, show nothing. Label or place it so it can't be mistaken for the trailer battery. Only on boards that can measure their battery; check each board's hardware first. Where it goes on screen is still to decide.
+    * Checked 2026-12-27, from the makers' schematics: neither board can measure a battery as it comes.
+    * CYD 2.8: no battery connector or charger. The 4-pin connector by the USB port takes 5 V, not a bare 3.7 V cell. The schematic is for the micro-USB version, so look at our USB-C board to be sure. Maker's figure: about 115 mA at 5 V; others report 100 to 250 mA.
+    * Waveshare 4.3B: has a 3.7 V battery connector (under 2000 mAh advised), charger (CS8501) and switch. The battery isn't wired to the ESP32, and the charge lights aren't either. No spare pin. Showing a level needs a small battery gauge chip on its I2C terminals. Draw: 450 mA (wiki) to 550 mA (schematic) at 5 V.
+    * Run time, calculated with the screen on and 85% efficiency, not measured: 2000 mAh cell, CYD 5 to 11 h (with an added charger and 5 V booster), 4.3B 2 to 3 h. 10,000 mAh power bank, CYD 1 to 2 days, 4.3B 11 to 14 h.
 * Wake on pickup (motion sensor)
 * History graphs (VRM API or local)
 * Port to other displays, sharing the same data layer: plan in 8.1 (nothing built yet)
