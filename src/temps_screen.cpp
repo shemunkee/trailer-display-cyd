@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include <memory>
+#include <utility>
 
 #include "board.h"
 #include "mqtt_link.h"
@@ -29,32 +30,48 @@ static std::unique_ptr<SwitchbotDevice[]> choices;
 static int choiceCount, firstShown, pickCount;
 static int8_t picks[SWITCHBOT_MAX];  // indexes into choices, in order
 static bool full;                    // tapped a sixth one
+static constexpr int ARROW_X = 248;  // taps from here to the right edge are on the arrow
+
+// Lines ROW_H apart, whatever the font
+static void setFont(lv_obj_t* l, const lv_font_t* font) {
+  int line = lv_font_get_line_height(font);
+  lv_obj_set_style_text_font(l, font, 0);
+  lv_obj_set_style_text_line_space(l, ROW_H - line, 0);
+  lv_obj_set_y(l, 1 + (ROW_H - line) / 2);
+}
 
 static lv_obj_t* column(lv_obj_t* page, const lv_font_t* font, uint32_t color, lv_align_t align, int x) {
   lv_obj_t* l = ui_text(page, "", font, color);
-  int line = lv_font_get_line_height(font);
-  lv_obj_set_style_text_line_space(l, ROW_H - line, 0);
   lv_obj_set_style_text_align(l, align == LV_ALIGN_TOP_LEFT ? LV_TEXT_ALIGN_LEFT : LV_TEXT_ALIGN_RIGHT, 0);
-  lv_obj_align(l, align, x, 1 + (ROW_H - line) / 2);
+  lv_obj_align(l, align, x, 0);
+  setFont(l, font);
   return l;
 }
 
+static int placeOf(int choice) {  // 0 = first, pickCount = not chosen
+  int p = 0;
+  while (p < pickCount && picks[p] != choice) p++;
+  return p;
+}
+
 static void showChoices() {
-  char n[SWITCHBOT_MAX * (SWITCHBOT_NAME_MAX + 1)] = "", t[SWITCHBOT_MAX * 3] = "";
+  char n[SWITCHBOT_MAX * (SWITCHBOT_NAME_MAX + 1)] = "", t[SWITCHBOT_MAX * 3] = "", up[SWITCHBOT_MAX * 5] = "";
   for (int i = firstShown; i < choiceCount && i < firstShown + SWITCHBOT_MAX; i++) {
     if (i > firstShown) {
       strlcat(n, "\n", sizeof(n));
       strlcat(t, "\n", sizeof(t));
+      strlcat(up, "\n", sizeof(up));
     }
     strlcat(n, choices[i].name, sizeof(n));
+    int p = placeOf(i);
     char place[2] = "+";
-    for (int p = 0; p < pickCount; p++)
-      if (picks[p] == i) place[0] = '1' + p;
+    if (p < pickCount) place[0] = '1' + p;
     strlcat(t, place, sizeof(t));
+    strlcat(up, p > 0 && p < pickCount ? LV_SYMBOL_UP : " ", sizeof(up));  // the first can't go higher
   }
   ui_set_text(names, n);
   ui_set_text(temps, t);
-  ui_set_text(humidities, "");
+  ui_set_text(humidities, up);
   ui_set_color(temps, AC);
   if (choiceCount > SWITCHBOT_MAX) lv_obj_remove_flag(moreButton, LV_OBJ_FLAG_HIDDEN);
   else lv_obj_add_flag(moreButton, LV_OBJ_FLAG_HIDDEN);
@@ -88,8 +105,13 @@ static void onRow(lv_event_t*) {
   int row = (at.y - PAD) / ROW_H;
   int i = firstShown + row;
   if (at.y < PAD || row >= SWITCHBOT_MAX || i >= choiceCount) return;
-  int place = 0;
-  while (place < pickCount && picks[place] != i) place++;
+  int place = placeOf(i);
+  if (at.x >= ARROW_X && place < pickCount) {
+    // Up one: swaps lines with the one before it, so the numbers stay put and the names move
+    full = false;
+    if (place > 0) std::swap(choices[i], choices[picks[place - 1]]);
+    return showChoices();
+  }
   full = place == SWITCHBOT_MAX;
   if (place < pickCount) {  // tapped again: out, and the ones after it move up
     pickCount--;
@@ -144,6 +166,8 @@ void temps_screen_choose() {
   ui_set_text(names, "");
   ui_set_text(temps, "");
   ui_set_text(humidities, "");
+  setFont(humidities, &lv_font_montserrat_18);  // the arrows
+  ui_set_color(humidities, TEXT);
   temps_screen_update();
 }
 
@@ -153,6 +177,8 @@ void temps_screen_close_chooser() {
   lv_obj_delete_async(bar);  // this can be a tap on one of its buttons
   bar = nullptr;
   choices.reset();
+  setFont(humidities, &lv_font_montserrat_12);
+  ui_set_color(humidities, MUTED);
   temps_screen_update();
 }
 
