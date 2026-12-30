@@ -1,7 +1,9 @@
 """Tests for setup_app.py, no board needed: python tools/test_setup_app.py"""
 
 import contextlib
+import hashlib
 import http.client
+import importlib.util
 import io
 import json
 import tempfile
@@ -33,7 +35,8 @@ class Tests(unittest.TestCase):
         values, _ = usb.load_conf("test-unit")
         self.assertEqual(values["wifi_password"], FORM["wifi_password"])
         self.assertEqual(values["vrm_token"], "faketoken999")
-        self.assertEqual((self.dir / "test-unit.conf").stat().st_mode & 0o077, 0)
+        if app.os.name == "posix":
+            self.assertEqual((self.dir / "test-unit.conf").stat().st_mode & 0o077, 0)
         with self.assertRaises(usb.SetupError):
             app.save_display("", FORM)
         shown = app.list_displays()[0]["values"]  # in full, so a wrong one can be spotted
@@ -67,28 +70,22 @@ class Tests(unittest.TestCase):
             self.assertIn(f'id="{key}"', page)
 
     def test_import(self):
-        other = self.dir.parent / "elsewhere"
-        other.mkdir()
-        source = other / "My Trailer!.txt"
-        source.write_text("# note\nwifi_ssid=Fake Net\nwifi_password=fakepass123\n")
-        source.chmod(0o644)
-        self.assertEqual(app.import_config(source), "My-Trailer")
+        text = "# note\r\nwifi_ssid=Fake Net\r\nwifi_password=fakepass123\r\n"  # as saved on Windows
+        self.assertEqual(app.import_config("My Trailer!.txt", text), "My-Trailer")
         copy = self.dir / "My-Trailer.conf"
-        self.assertEqual(copy.read_text(), source.read_text())
-        self.assertEqual((copy.stat().st_mode & 0o077, source.stat().st_mode & 0o777), (0, 0o644))
-        self.assertEqual(app.import_config(source), "My-Trailer")  # same file again
-        self.assertEqual(app.import_config(copy), "My-Trailer")  # picked from the config folder itself
-        source.write_text("wifi_ssid=Changed\n")
-        self.assertEqual(app.import_config(source), "My-Trailer-2")  # never replaces a different one
+        self.assertEqual(copy.read_text(), text.replace("\r\n", "\n"))
+        if app.os.name == "posix":
+            self.assertEqual(copy.stat().st_mode & 0o077, 0)
+        self.assertEqual(app.import_config("My Trailer!.txt", text), "My-Trailer")  # same file again
+        self.assertEqual(app.import_config("My-Trailer.conf", copy.read_text()), "My-Trailer")  # from the config folder itself
+        self.assertEqual(app.import_config("My Trailer!.txt", "wifi_ssid=Changed\n"), "My-Trailer-2")  # never replaces a different one
         self.assertIn("Fake Net", copy.read_text())
+        self.assertEqual(app.import_config("../../evil/x.conf", "wifi_ssid=a\n"), "x")
         before = sorted(p.name for p in self.dir.iterdir())
-        for bad in (b"\xff\xfe\x00", b"hello=1\n", b"sekrit-line\n", b"wifi_ssid=x\n" * 9000):
-            source.write_bytes(bad)
+        for bad in ("\ufffd\ufffd\0", "hello=1\n", "sekrit-line\n", "", "wifi_ssid=x\n" * 9000):
             with self.assertRaises(usb.SetupError) as e:
-                app.import_config(source)
+                app.import_config("bad.conf", bad)
             self.assertNotIn("sekrit", str(e.exception))
-        with self.assertRaises(usb.SetupError):
-            app.import_config(other / "gone.conf")
         self.assertEqual(sorted(p.name for p in self.dir.iterdir()), before)
 
     def test_bad_input_changes_nothing(self):
@@ -114,6 +111,85 @@ class Tests(unittest.TestCase):
                     mock.Mock(side_effect=urllib.error.HTTPError("", 401, "", {}, None)), mock.Mock(side_effect=OSError)):
             with self.assertRaises(usb.SetupError):
                 app.test_vrm("test-unit", get)
+
+    def test_switchbot(self):
+        with self.assertRaises(usb.SetupError):  # none in the config
+            app.save_display("", FORM)
+            app.test_switchbot("test-unit", mock.Mock(side_effect=AssertionError))
+        app.save_display("test-unit", {**FORM, "switchbot_token": "tok1", "switchbot_key": "key1"})
+        answer = lambda *kinds, code=100: lambda token, key: {"statusCode": code, "body": {"deviceList": [{"deviceType": k} for k in kinds]}}
+        self.assertIn("2 thermometers", app.test_switchbot("test-unit", answer("MeterPro", "Hub Mini", "WoIOSensor", "Bot")))
+        self.assertIn("1 thermometer the", app.test_switchbot("test-unit", answer("Meter")))
+        for get, says in ((answer("Bot"), "no thermometers"), (answer(code=401), "didn't accept"), (answer(code=190), "(190)"),
+                          (mock.Mock(side_effect=urllib.error.HTTPError("", 401, "", {}, None)), "didn't accept"),
+                          (mock.Mock(side_effect=OSError), "online"), (lambda token, key: [], "online")):
+            with self.assertRaises(usb.SetupError) as e:
+                app.test_switchbot("test-unit", get)
+            self.assertIn(says, str(e.exception))
+            self.assertNotIn("tok1", str(e.exception))
+        with mock.patch.object(app.urllib.request, "urlopen", return_value=io.BytesIO(b"{}")) as sent:
+            app.switchbot_get("tok1", "key1")
+        request = sent.call_args.args[0]
+        self.assertEqual((request.get_method(), request.host), ("GET", "api.switch-bot.com"))
+        self.assertNotIn("key1", repr((request.full_url, request.header_items())))  # only a signature made with it
+
+    def release(self, **changes):
+        """A pretend release: (files by name, the get that serves them)."""
+        boot, firmware = bytes(range(256)) * 160, b"firmware" * 1000
+        entry = lambda name, data: {"file": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+        files = {"boot.bin": boot, "fw.bin": firmware, "manifest.sig": b"sig", "manifest.json": json.dumps({
+            "version": "1.0.8", "builds": {"cyd_ili9341": entry("fw.bin", firmware)},
+            "boot": {"cyd_ili9341": {**entry("boot.bin", boot), "parts": [[0x1000, 0x8000], [0xE000, 0x2000]]}}}).encode(), **changes}
+
+        def get(name, limit):
+            if files[name] is None:
+                raise OSError
+            return files[name][:limit]
+        return files, get
+
+    def test_download_release(self):
+        files, get = self.release()
+        with mock.patch.object(app, "signed_by_us", return_value=True):
+            parts = app.download_release("cyd_ili9341", get)
+            self.assertEqual([(at, len(data)) for at, data in parts], [(0x1000, 0x8000), (0xE000, 0x2000), (0x10000, 8000)])
+            self.assertEqual(parts[0][1] + parts[1][1], files["boot.bin"])
+            for at, data in parts:  # never over the saved settings
+                self.assertFalse(at < 0xE000 and at + len(data) > 0x9000)
+            old = json.dumps({"version": "1.0.7", "builds": {}}).encode()
+            for changes, says in (({"fw.bin": b"x" * 8000}, "completely"), ({"boot.bin": b"short"}, "completely"), ({"fw.bin": None}, "online"),
+                                  ({"manifest.json": old}, "1.0.7 is too old"), ({"manifest.json": b"<html>"}, "online")):
+                with self.assertRaises(usb.SetupError) as e:
+                    app.download_release("cyd_ili9341", self.release(**changes)[1])
+                self.assertIn(says, str(e.exception))
+        with self.assertRaises(usb.SetupError) as e, mock.patch.object(app, "signed_by_us", return_value=False):
+            app.download_release("cyd_ili9341", get)
+        self.assertIn("isn't signed", str(e.exception))
+
+    def test_install_release(self):
+        seen = {}
+
+        def popen(command, **kwargs):
+            pairs = command[command.index("write-flash") + 1:]
+            seen.update({at: Path(path).read_bytes() for at, path in zip(pairs[::2], pairs[1::2])}, kwargs=kwargs, command=command)
+            return mock.Mock(stdout=iter(["Writing at 0x00001000 [=] 100.0% 1/1 bytes\n", "Writing at 0x00010000 [=] 40.0% 1/2 bytes\n"]), wait=lambda: 0)
+        steps = mock.Mock()
+        with mock.patch.object(app.subprocess, "Popen", popen), mock.patch.object(usb, "esptool_python", return_value="python"):
+            app.install_release("cyd_ili9341", "COM7", steps, lambda env: [(0x1000, b"a"), (0xE000, b"b"), (0x10000, b"c")])
+        self.assertEqual((seen["0x1000"], seen["0xe000"], seen["0x10000"]), (b"a", b"b", b"c"))
+        self.assertIn("COM7", seen["command"])
+        self.assertEqual(steps.call_args_list[-1].args, ("Installing the software", 40))
+        with mock.patch.object(app, "run_installer") as run, self.assertRaises(usb.SetupError):  # nothing is written after a failed download
+            app.install_release("cyd_ili9341", "COM7", steps, mock.Mock(side_effect=usb.SetupError("no")))
+        run.assert_not_called()
+
+    def test_board_info_from_a_release(self):
+        server = mock.Mock(job=app.Job())
+        for version, published, current in (("1.0.7", "1.0.8", False), ("1.0.8", "1.0.8", True), ("1.0.9", "1.0.8", True), ("1.0.7", None, True), (None, None, False)):
+            info = {"software": True, "version": version, "ours": "9.9.9", "saved": None}
+            with mock.patch.object(app, "FROM_RELEASE", True), mock.patch.object(app, "look_at_board", return_value=info), \
+                    mock.patch.object(app, "published_version", return_value=published):
+                found = app.do_board(server, {})
+            self.assertEqual((found["current"], found["ours"]), (current, published))
 
     def run_job(self, board, mac, installer, install=True, load=True):
         self.dir.mkdir(exist_ok=True)
@@ -244,6 +320,14 @@ class Tests(unittest.TestCase):
         self.assertEqual(popen.call_args.kwargs["env"]["PLATFORMIO_SETTING_ENABLE_TELEMETRY"], "No")
         for secret in ("odd#pass", "faketoken999", "Fake Net"):
             self.assertNotIn(secret, repr(popen.call_args))
+
+    @unittest.skipUnless(importlib.util.find_spec("cryptography"), "needs cryptography")
+    def test_signature(self):
+        folder = Path(__file__).parent / "test_release"  # 1.0.7's, public
+        manifest, signature = (folder / "manifest.json").read_bytes(), (folder / "manifest.sig").read_bytes()
+        self.assertTrue(app.signed_by_us(manifest, signature))
+        self.assertFalse(app.signed_by_us(manifest.replace(b"1.0.7", b"1.0.9"), signature))
+        self.assertFalse(app.signed_by_us(manifest, b"junk"))
 
     def test_page_keeps_secrets_from_the_browser(self):
         page = app.PAGE.read_text(encoding="utf-8")

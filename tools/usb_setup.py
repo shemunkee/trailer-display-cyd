@@ -32,6 +32,8 @@ import time
 import zlib
 from pathlib import Path
 
+# The Windows download (.github/workflows/display-setup.yml) is one program with everything it needs inside
+FROZEN = getattr(sys, "frozen", False)
 CONF_DIR = Path.home() / ".config" / "trailer-display"
 PIO_PYTHON = [Path.home() / ".platformio" / "penv" / p for p in ("bin/python", "Scripts/python.exe")]
 
@@ -294,7 +296,7 @@ def find_nvs(table):
 # --- board ---------------------------------------------------------------
 
 def esptool_python():
-    if importlib.util.find_spec("esptool"):
+    if FROZEN or importlib.util.find_spec("esptool"):
         return sys.executable
     for python in PIO_PYTHON:
         if python.exists():
@@ -302,9 +304,20 @@ def esptool_python():
     raise SetupError("esptool not found. Install PlatformIO, or run: pip install esptool")
 
 
+def esptool_command(python):
+    return [str(Path(sys._MEIPASS) / "esptool" / "esptool.exe")] if FROZEN else [python, "-m", "esptool"]
+
+
 def list_ports(python):
+    if FROZEN:
+        from serial.tools import list_ports as ports
+        return [p.device for p in ports.comports() if p.vid]
     code = "from serial.tools import list_ports as l\nfor p in l.comports():\n if p.vid: print(p.device)"
     return subprocess.run([python, "-c", code], capture_output=True, text=True).stdout.split()
+
+
+# esptool draws its progress bar with characters Windows can't otherwise pass on
+UTF8 = {**os.environ, "PYTHONUTF8": "1"}
 
 
 class UsbError(SetupError):
@@ -330,9 +343,10 @@ class Board:
         return ports[0]
 
     def esptool(self, *args, after="no-reset"):
-        command = [self.python, "-m", "esptool", "--port", self.port, "--baud", "115200", "--after", after]
+        command = [*esptool_command(self.python), "--port", self.port, "--baud", "115200", "--after", after]
         for attempt in range(3):  # every command here is safe to repeat
-            done = subprocess.run([*command, *map(str, args)], capture_output=True, text=True)
+            done = subprocess.run([*command, *map(str, args)], capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", env=UTF8)
             if not done.returncode:
                 break
             lines = re.sub(r"\x1b\[[0-9;]*m", "", done.stdout + done.stderr).split("\n")
@@ -395,9 +409,10 @@ def update_board(board, values, dry_run=False, confirm=input, backup_dir=None):
         if board.read(offset, size) != image:
             raise SetupError("What the board saved doesn't match what was sent.")
     except (SetupError, KeyboardInterrupt) as e:
+        how = "Keep that file and ask for help putting it back." if FROZEN else \
+            f"To put it back:\n  \"{board.python}\" -m esptool --port {board.port} write-flash {offset:#x} \"{backup}\""
         raise SetupError(f"{e or 'Interrupted.'}\nThe board's old storage, calibration included, is in {backup}\n"
-                         f"(it holds passwords). To put it back:\n  \"{board.python}\" -m esptool --port {board.port} "
-                         f"write-flash {offset:#x} \"{backup}\"") from None
+                         f"(it holds passwords). {how}") from None
     backup.unlink()
     print("Written and checked. The display is restarting.")
     return True

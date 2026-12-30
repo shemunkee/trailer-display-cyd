@@ -46,10 +46,10 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:14px 0 0;font
 <section data-step="2" hidden>
 <h2>Config file</h2>
 <label for="pick">Which config should it use?</label><select id="pick"></select>
-<div class="actions" id="reloadbox"><button type="button" id="reload">Refresh list</button><button type="button" id="browse">Browse for a file…</button></div>
+<div class="actions" id="reloadbox"><button type="button" id="reload">Refresh list</button><button type="button" id="browse">Browse for a file…</button><input type="file" id="file" hidden></div>
 <div id="summary" hidden><dl id="facts"></dl>
-<div class="actions"><button type="button" id="edit">Edit</button><button type="button" id="vrm">Test VRM login</button></div>
-<p class="note" style="margin-top:8px">The test sends the VRM token to Victron. None of your other details go online.</p></div>
+<div class="actions"><button type="button" id="edit">Edit</button><button type="button" id="vrm">Test VRM login</button><button type="button" id="sbtest">Test SwitchBot</button></div>
+<p class="note" style="margin-top:8px">This page and your details stay on this computer. Only these tests send anything: the VRM token goes to Victron, and the SwitchBot token to SwitchBot.</p></div>
 <form id="form" autocomplete="off" hidden>
 <label for="name">Display name</label><input id="name" maxlength="20" spellcheck="false">
 <fieldset><legend>Trailer WiFi</legend>
@@ -128,6 +128,7 @@ function software(b){
 // What happens about an old version. Only software this app installs is sure to update over WiFi
 function updating(b){
   const later=b.published&&newer(b.published,b.ours)?` After that, the display can update to ${b.published} over WiFi.`:'';
+  if(!b.ours) return b.current?'':"Couldn't reach GitHub to get the software. Check this computer's internet.";
   if(!b.current) return `This installs ${b.ours}.${later}`;
   return outdated(b)&&b.published?`To update to ${b.published}: on the display, open Settings > Data source > Check for updates.`:'';
 }
@@ -153,6 +154,7 @@ function ready(){
   $('form').hidden=!editing; $('summary').hidden=editing||!d||!!d.error;
   document.querySelectorAll('button,select').forEach(b=>b.disabled=busy);
   $('vrm').disabled=busy||!usable;
+  $('sbtest').disabled=busy||!usable; $('sbtest').hidden=!(d&&d.values&&d.values.switchbot_token);
   $('go').disabled=busy||!usable||!board||!board.ready;
   $('reloadbox').hidden=editing;
   document.querySelectorAll('[data-step]').forEach(x=>x.hidden=+x.dataset.step!==step);
@@ -215,14 +217,16 @@ async function watch(){
 $('again').onclick=async()=>{ try{ const {ports}=await call('/ports');
   if(ports.length===1) return look(ports[0]);
   tried=''; board=null; $('found').textContent=ports.length?'More than one is plugged in':'No display found'; ready();
-  msg('m1',ports.length?'Leave just the display you want to set up.':"Check that the cable carries data, not just power, and try another USB port. It's found by itself once it shows up.");
+  msg('m1',ports.length?'Leave just the display you want to set up.':"Check that the cable carries data, not just power, and try another USB port."+(/Win/.test(navigator.userAgent)?" Windows may also need the CH340 USB driver.":'')+" It's found by itself once it shows up.");
 }catch(e){ msg('m1',e.message,'err') } };
 
 // --- config
 $('pick').onchange=()=>{ const p=$('pick').value; if(dirty&&!confirm('Leave without saving your changes?')) return list(); choose(p) };
 $('reload').onclick=()=>work('m2','',async()=>{ sync(await call('/displays')); choose(chosen()?profile:null,false); msg('m2',`Found ${displays.length} saved config${displays.length===1?'':'s'}.`) });
-$('browse').onclick=()=>work('m2','Choose the file in the window that opened. It may be behind this one.',async()=>{ const r=await call('/browse'); sync(r);
-  if(!r.profile){ list(); return msg('m2','') }
+$('browse').onclick=()=>{ $('file').value=''; $('file').click() };
+$('file').onchange=()=>work('m2','Reading the file…',async()=>{ const f=$('file').files[0]; if(!f) return msg('m2','');
+  if(f.size>16384) throw new Error("That file is too big to be a display's config.");
+  const r=await call('/import',{filename:f.name,text:await f.text()}); sync(r);
   choose(r.profile,false); const d=chosen(); if(!d.error) msg('m2',`Using ${r.profile}.conf from the config folder. A file from another folder is copied there and the original stays where it was.`,'ok') });
 $('edit').onclick=()=>choose(profile,true);
 $('cancel').onclick=()=>{ if(!dirty||confirm('Leave without saving your changes?')) choose(profile||null,false) };
@@ -230,8 +234,10 @@ $('form').addEventListener('input',()=>{ dirty=true; msg('m2','') });
 $('form').onsubmit=e=>{ e.preventDefault(); if(busy) return; work('m2','Saving…',async()=>{
   const values={}; FIELDS.forEach(k=>values[k]=$(k).value);
   const r=await call('/save',{profile:profile||'',values});
-  sync(r); choose(r.profile,false); msg('m2','Saved on this Mac.'+(board&&board.ready?' Press Next to go on.':''),'ok') }) };
+  sync(r); choose(r.profile,false); msg('m2','Saved on this computer.'+(board&&board.ready?' Press Next to go on.':''),'ok') }) };
 $('vrm').onclick=()=>work('m2','Asking VRM…',async()=>msg('m2',(await call('/test-vrm',{profile})).message,'ok'));
+
+$('sbtest').onclick=()=>work('m2','Asking SwitchBot…',async()=>msg('m2',(await call('/test-switchbot',{profile})).message,'ok'));
 
 // --- set up
 async function setUp(target,config,model,install){

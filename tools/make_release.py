@@ -4,9 +4,10 @@
 1. Bump FW_VERSION in include/version.h and commit first.
 2. This builds both board types, then puts in dist/v<version>/:
      firmware-cyd_ili9341.bin, firmware-cyd_st7789.bin
+     boot-cyd_ili9341.bin, boot-cyd_st7789.bin  (what a new board needs besides, for Display Setup)
      manifest.json  (version, and size + SHA-256 of each file)
      manifest.sig   (manifest signed with your private key)
-3. Make a GitHub release with tag v<version> and attach those four files
+3. Make a GitHub release with tag v<version> and attach those six files
    (the script prints how). Displays find it within a day, or straight away
    with Settings > Data source > Check for updates.
 
@@ -26,6 +27,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 KEY = Path.home() / ".victron_cyd" / "ota_signing_key.pem"
 ENVS = ["cyd_ili9341", "cyd_st7789"]
+# The parts of a full install outside the firmware: bootloader and partition table, then the
+# record of which slot to start. The saved settings (0x9000 to 0xE000) are between them and never included.
+BOOT_PARTS = [(0x1000, 0x8000), (0xE000, 0x2000)]
 
 
 def openssl():
@@ -69,13 +73,20 @@ def main():
     print(f"Building {version} for {', '.join(ENVS)}...")
     subprocess.run(["pio", "run"] + sum((["-e", e] for e in ENVS), []), cwd=ROOT, check=True)
 
-    builds = {}
+    builds, boot = {}, {}
     for env in ENVS:
         name = f"firmware-{env}.bin"
         data = (ROOT / ".pio" / "build" / env / "firmware.bin").read_bytes()
         (out / name).write_bytes(data)
         builds[env] = {"file": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
-    manifest = json.dumps({"version": version, "builds": builds}, separators=(",", ":"))
+        full = (ROOT / ".pio" / "build" / env / "firmware.factory.bin").read_bytes()  # everything, from address 0
+        if full[0x10000:] != data:
+            sys.exit(f"The full image for {env} doesn't match its firmware. Build again.")
+        name, data = f"boot-{env}.bin", b"".join(full[at:at + size] for at, size in BOOT_PARTS)
+        (out / name).write_bytes(data)
+        boot[env] = {"file": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "parts": BOOT_PARTS}
+    # Displays look for the first mention of their type, so "builds" stays before "boot"
+    manifest = json.dumps({"version": version, "builds": builds, "boot": boot}, separators=(",", ":"))
     (out / "manifest.json").write_text(manifest, newline="\n")
 
     ssl = openssl()
@@ -101,7 +112,7 @@ def main():
     print()
     print("Publish it on GitHub, either:")
     print(f"  - Website: https://github.com/{repo}/releases/new  tag v{version}, title v{version},")
-    print(f"    attach the four files above, Publish release (not a draft or pre-release).")
+    print(f"    attach the six files above, Publish release (not a draft or pre-release).")
     if shutil.which("gh"):
         print(f'  - Or: gh release create v{version} dist/v{version}/* --repo {repo} --title v{version} --notes "..."')
     print("Displays pick it up within a day, or now with Settings > Data source > Check for updates.")

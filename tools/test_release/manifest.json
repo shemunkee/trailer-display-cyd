@@ -1,0 +1,1 @@
+{"version":"1.0.7","builds":{"cyd_ili9341":{"file":"firmware-cyd_ili9341.bin","size":1933344,"sha256":"fd3de58bac1441ddcc17528505afd8b5bc06c2cdf593465aa326d9fe7a958d24"},"cyd_st7789":{"file":"firmware-cyd_st7789.bin","size":1933456,"sha256":"db875766f105236bdaecd478731edb190eb38fddf476abc744c5ca4840507352"}}}

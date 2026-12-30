@@ -5,6 +5,7 @@ A small touch screen that shows a Victron RV power system live: battery, solar, 
 It's read only. It never changes anything on the Victron system.
 
 * **Setting up a display you were given?** Follow [docs/SETUP.md](docs/SETUP.md).
+* **Installing one from a Windows PC?** Follow [docs/WINDOWS.md](docs/WINDOWS.md). There's one program to download.
 * **Building, flashing or releasing?** Keep reading.
 * **What it does, in detail:** [SPEC.md](SPEC.md) is the source of truth.
 
@@ -103,10 +104,10 @@ Displays install new releases on their own the next time the screen goes to slee
    ```
    python tools/make_release.py
    ```
-   This writes four files to `dist/v<version>/`.
-4. On GitHub, create a release tagged `v<version>` (for example `v1.0.4`) and attach all four files:
-   `firmware-cyd_ili9341.bin`, `firmware-cyd_st7789.bin`, `manifest.json`, `manifest.sig`.
-5. Publish it as a normal release, not a pre release. Displays only see the latest release.
+   This writes six files to `dist/v<version>/`.
+4. On GitHub, create a release tagged `v<version>` (for example `v1.0.4`) and attach all six files:
+   `firmware-cyd_ili9341.bin`, `firmware-cyd_st7789.bin`, `boot-cyd_ili9341.bin`, `boot-cyd_st7789.bin`, `manifest.json`, `manifest.sig`.
+5. Publish it as a normal release, not a pre release. Displays only see the latest release. GitHub then builds `Display-Setup-Windows.exe` and adds it to the release, which takes a few minutes; check that it's there.
 
 Displays pick it up within a day, or straight away from Settings > Data source > Check for updates.
 

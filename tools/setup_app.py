@@ -5,15 +5,21 @@ Double-click "tools/Display Setup.command", or from the project folder:
 Opens a page in your browser, served only to this computer. Details are saved in
 ~/.config/trailer-display/<name>.conf, readable only by you. The page shows them
 in full, passwords and tokens included. "Test VRM login" sends the token to
-Victron's own server, only when you press it. Otherwise a config goes from its
+Victron's own server, and "Test SwitchBot" the token and a signature made with the
+key to SwitchBot's, only when you press them. Otherwise a config goes from its
 file to the plugged-in display and nowhere else. The app also asks GitHub for the
 latest release's version number, and sends nothing with that.
 
 Installing the display software builds it from this project with PlatformIO, which
-may download build tools. It is never given the config.
+may download build tools. The Windows download, or --release, instead downloads the
+latest release and checks its signature. Neither is ever given the config.
 """
 
+import base64
 import getpass
+import hashlib
+import hmac
+import inspect
 import json
 import os
 import re
@@ -34,8 +40,9 @@ from pathlib import Path
 
 import usb_setup as usb
 
-ROOT = Path(__file__).resolve().parent.parent
-PAGE = Path(__file__).with_name("setup_app.html")
+ROOT = Path(sys._MEIPASS) if usb.FROZEN else Path(__file__).resolve().parent.parent
+PAGE = ROOT / "tools" / "setup_app.html"
+FROM_RELEASE = usb.FROZEN or "--release" in sys.argv
 # Displays the app can set up (SPEC.md 2.1). The chip tells them apart; the CYD's two screen types
 # need its running software to ask the screen. A new board type gets a row here; id is its PlatformIO env.
 MODELS = [
@@ -135,38 +142,19 @@ def save_display(profile, form):
     return profile
 
 
-PICK_FILE = """tell me to activate
-POSIX path of (choose file with prompt "Choose a display's config file")"""
-
-
-def pick_file():
-    """Shows the Mac's own file picker. Returns the chosen path, or None if cancelled."""
-    if sys.platform != "darwin":
-        raise usb.SetupError("Choosing a file works only on a Mac. Copy it into the config folder and press Refresh list.")
-    done = subprocess.run(["osascript", "-e", PICK_FILE], capture_output=True, text=True)
-    if done.returncode:
-        if "-128" in done.stderr:  # Cancel
-            return None
-        raise usb.SetupError("Couldn't open the file picker.")
-    return Path(done.stdout.removesuffix("\n"))
-
-
-def import_config(source):
-    """Copies a config from anywhere into the config folder, readable only by you. The original stays as it is."""
-    try:
-        if source.stat().st_size > 64 * 1024:
-            raise usb.SetupError("That file is too big to be a display's config.")
-        text = source.read_text(encoding="utf-8")
-    except UnicodeDecodeError:
-        raise usb.SetupError("That isn't a text file, so it can't be a display's config.") from None
-    except OSError:
-        raise usb.SetupError("Couldn't open that file. macOS may be blocking Terminal from its folder.") from None
+def import_config(filename, text):
+    """Saves a config picked in the browser into the config folder, readable only by you. The original stays as it is."""
+    if len(text) > 16 * 1024:
+        raise usb.SetupError("That file is too big to be a display's config.")
+    if "\ufffd" in text or "\0" in text:  # how the browser shows bytes that aren't text
+        raise usb.SetupError("That isn't a text file, so it can't be a display's config.")
+    text = "\n".join(text.splitlines()) + "\n"
     if "wifi_ssid" not in usb.parse_conf(text)[0]:
         raise usb.SetupError("That doesn't look like a display's config. It needs a wifi_ssid line.")
-    base = re.sub(r"[^A-Za-z0-9_-]+", "-", source.stem).strip("-") or "display"
+    base = re.sub(r"[^A-Za-z0-9_-]+", "-", Path(filename).stem).strip("-") or "display"
     profile, number = base, 1
     while (path := conf_path(profile)).exists():
-        if path.samefile(source) or path.read_text(encoding="utf-8") == text:
+        if path.read_text(encoding="utf-8").splitlines() == text.splitlines():
             return profile  # already here
         number += 1
         profile = f"{base}-{number}"
@@ -203,6 +191,42 @@ def test_vrm(profile, get=vrm_get):
     return "VRM login works, and it can see this installation."
 
 
+# --- SwitchBot -----------------------------------------------------------
+
+def switchbot_get(token, key):
+    """The account's device list, asked for the way the display does (src/switchbot.cpp)."""
+    now, nonce = str(int(time.time() * 1000)), secrets.token_hex(16)
+    sign = base64.b64encode(hmac.new(key.encode(), (token + now + nonce).encode(), hashlib.sha256).digest()).decode()
+    request = urllib.request.Request("https://api.switch-bot.com/v1.1/devices", headers={
+        "Authorization": token, "sign": sign, "t": now, "nonce": nonce, "User-Agent": "display-setup"})
+    with urllib.request.urlopen(request, timeout=15) as reply:
+        return json.load(reply)
+
+
+def test_switchbot(profile, get=switchbot_get):
+    v = usb.check_values(usb.load_conf(profile)[0])
+    if not v["sb_token"]:
+        raise usb.SetupError("Fill in the SwitchBot token and key first.")
+    refused = "SwitchBot didn't accept the token and key. Copy both again, and check that this computer's clock is right."
+    try:
+        answer = get(v["sb_token"], v["sb_key"])
+        if answer["statusCode"] == 401:
+            raise usb.SetupError(refused)
+        if answer["statusCode"] != 100:
+            raise usb.SetupError(f"SwitchBot answered with an error ({int(answer['statusCode'])}). Try again later.")
+        kinds = [str(device.get("deviceType", "")) for device in answer["body"]["deviceList"]]
+    except urllib.error.HTTPError as e:
+        raise usb.SetupError(refused if e.code in (401, 403) else
+                             f"SwitchBot answered with an error ({e.code}). Try again later.") from None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        raise usb.SetupError("Couldn't check with SwitchBot. Is this computer online?") from None
+    count = sum("Meter" in kind or "IOSensor" in kind for kind in kinds)
+    if not count:
+        raise usb.SetupError("The token and key work, but there are no thermometers the display can read. They need a "
+                             "SwitchBot hub, and Cloud Services turned on in the SwitchBot app.")
+    return f"SwitchBot works. It has {count} thermometer{'' if count == 1 else 's'} the display can show."
+
+
 # --- board ---------------------------------------------------------------
 
 def our_layout(table):
@@ -229,27 +253,80 @@ def check_chip(board, model):
         raise usb.SetupError(f"This display has an {board.chip} chip, so that software isn't for it. Nothing was changed.")
 
 
-START_LOG = """import serial, sys, time
-s = serial.Serial(sys.argv[1], 115200, timeout=0.2)
-s.dtr = False; s.rts = True; time.sleep(0.1); s.rts = False
-end = time.time() + 5; log = b""
-while time.time() < end and not (b"panel ID read" in log and log.endswith(b"\\n")): log += s.read(4096)
-sys.stdout.write(log.decode("utf-8", "replace"))"""
+def start_log(port):
+    """Restarts the display and returns the first lines it reports."""
+    import serial
+    import time
+    s = serial.Serial(port, 115200, timeout=0.2)
+    s.dtr = False
+    s.rts = True
+    time.sleep(0.1)
+    s.rts = False
+    end, log = time.time() + 5, b""
+    while time.time() < end and not (b"panel ID read" in log and log.endswith(b"\n")):
+        log += s.read(4096)
+    s.close()
+    return log.decode("utf-8", "replace")
+
+
+# Run by the Python that has the serial library, which may not be this one
+START_LOG = f"import sys\n{inspect.getsource(start_log)}\nsys.stdout.write(start_log(sys.argv[1]))" if not usb.FROZEN else ""
 
 
 def from_version_h(name):
     return re.search(rf'#define {name} "([^"]+)"', (ROOT / "include" / "version.h").read_text(encoding="utf-8"))[1]
 
 
+def get_release_file(name, limit, get=urllib.request.urlopen):
+    url = f"https://github.com/{from_version_h('OTA_REPO')}/releases/latest/download/{name}"
+    with get(urllib.request.Request(url, headers={"User-Agent": "display-setup"}), timeout=8 if limit < 5000 else 60) as reply:
+        return reply.read(limit)
+
+
 def published_version(get=urllib.request.urlopen):
     """The latest release's version on GitHub, or None if it can't be read."""
-    url = f"https://github.com/{from_version_h('OTA_REPO')}/releases/latest/download/manifest.json"
     try:
-        with get(urllib.request.Request(url, headers={"User-Agent": "display-setup"}), timeout=8) as reply:
-            version = str(json.loads(reply.read(4096))["version"])
+        version = str(json.loads(get_release_file("manifest.json", 4096, get))["version"])
     except (OSError, ValueError, KeyError, TypeError):
         return None
     return version if numbers(version) else None
+
+
+def signed_by_us(manifest, signature):
+    """The same check a display makes before it updates (SPEC.md 5.7)."""
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    key = "".join(re.findall(r'"([^"]*)\\n"', (ROOT / "include" / "ota_pubkey.h").read_text(encoding="utf-8"))[1:-1])
+    try:
+        serialization.load_der_public_key(base64.b64decode(key)).verify(signature, manifest, ec.ECDSA(hashes.SHA256()))
+    except InvalidSignature:
+        return False
+    return True
+
+
+def download_release(env, get=get_release_file):
+    """The latest release for one board type, checked, as [(where it goes, data)]."""
+    try:
+        manifest = get("manifest.json", 4096)
+        if not signed_by_us(manifest, get("manifest.sig", 200)):
+            raise usb.SetupError("The downloaded software isn't signed by its maker, so it wasn't installed.")
+        release = json.loads(manifest)
+        if env not in release.get("boot", {}):
+            raise usb.SetupError(f"Release {release['version']} is too old for this app to install. Look for a newer release.")
+        files = []
+        for entry in (release["boot"][env], release["builds"][env]):
+            data = get(entry["file"], entry["size"] + 1)
+            if len(data) != entry["size"] or hashlib.sha256(data).hexdigest() != entry["sha256"]:
+                raise usb.SetupError("The software didn't download completely. Try again.")
+            files.append(data)
+    except (OSError, ValueError, KeyError, TypeError):
+        raise usb.SetupError("Couldn't download the software from GitHub. Is this computer online?") from None
+    parts, at = [], 0
+    for offset, size in release["boot"][env]["parts"]:
+        parts.append((offset, files[0][at:at + size]))
+        at += size
+    return [*parts, (0x10000, files[1])]
 
 
 def numbers(version):
@@ -265,11 +342,13 @@ def up_to_date(found, published, ours):
 def read_start(board):
     """Restarts the display and returns what its software reports: (screen as a CYD model id, version), or None for each."""
     try:
-        done = subprocess.run([board.python, "-c", START_LOG, board.port], capture_output=True, text=True, timeout=20)
-    except subprocess.TimeoutExpired:
+        log = start_log(board.port) if usb.FROZEN else subprocess.run(
+            [board.python, "-c", START_LOG, board.port], capture_output=True, text=True, timeout=20,
+            encoding="utf-8", errors="replace", env=usb.UTF8).stdout
+    except (subprocess.TimeoutExpired, OSError):  # OSError: the serial library's errors are of this kind
         return None, None
-    screen = re.search(r"panel ID read 0x([0-9A-F]{4})", done.stdout)
-    version = re.search(r"OTA: firmware (\d+\.\d+\.\d+) ", done.stdout)
+    screen = re.search(r"panel ID read 0x([0-9A-F]{4})", log)
+    version = re.search(r"OTA: firmware (\d+\.\d+\.\d+) ", log)
     return screen and ("cyd_ili9341" if screen[1] == "9341" else "cyd_st7789"), version and version[1]
 
 
@@ -321,8 +400,27 @@ def find_pio():
 
 
 def install_software(env, port, progress):
-    command = [find_pio(), "run", "-d", str(ROOT), "-e", env, "-t", "upload", "--upload-port", port]
-    quiet = {**os.environ, "PLATFORMIO_SETTING_ENABLE_TELEMETRY": "No"}  # no usage reports
+    """Builds this project and installs it."""
+    progress("Building the software (the first time takes several minutes)")
+    run_installer([find_pio(), "run", "-d", str(ROOT), "-e", env, "-t", "upload", "--upload-port", port], progress)
+
+
+def install_release(env, port, progress, download=download_release):
+    """Installs the latest release. Nothing on the display changes until all of it is here and checked."""
+    progress("Downloading the software")
+    parts = download(env)
+    with tempfile.TemporaryDirectory() as folder:
+        args = []
+        for offset, data in parts:
+            path = Path(folder) / f"{offset:x}.bin"
+            path.write_bytes(data)
+            args += [hex(offset), str(path)]
+        progress("Installing the software", 0)
+        run_installer([*usb.esptool_command(usb.esptool_python()), "--port", port, "--baud", "115200", "write-flash", *args], progress)
+
+
+def run_installer(command, progress):
+    quiet = {**usb.UTF8, "PLATFORMIO_SETTING_ENABLE_TELEMETRY": "No"}  # no usage reports
     process = subprocess.Popen(command, env=quiet, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                text=True, encoding="utf-8", errors="replace")
     last, big = [], False
@@ -335,7 +433,7 @@ def install_software(env, port, progress):
             progress("Installing the software", int(float(percent[1])))
     if process.wait():
         errors = [line for line in last if re.search(r"error", line, re.I) and "[upload]" not in line]
-        raise usb.SetupError("The software didn't install. " + (errors[-1] if errors else "See the Terminal window.")
+        raise usb.SetupError("The software didn't install. " + (errors[-1] if errors else "Check that nothing else is using the display.")
                              + "\nThe saved details on the display weren't touched. Check the cable and try again.")
 
 
@@ -359,8 +457,8 @@ class Job:
         self.progress("Starting")
         threading.Thread(target=self.run, args=(values, mac, port, install, model)).start()
 
-    def run(self, values, mac, port, install, model, make_board=usb.Board, installer=install_software,
-            start=read_start):
+    def run(self, values, mac, port, install, model, make_board=usb.Board,
+            installer=install_release if FROM_RELEASE else install_software, start=read_start):
         try:
             with tempfile.TemporaryDirectory() as folder:
                 board = make_board(port, folder)
@@ -371,7 +469,6 @@ class Job:
                         raise usb.SetupError("A different display is plugged in now. Check it again first.")
                     check_chip(board, model)
                     if install:
-                        self.progress("Building the software (the first time takes several minutes)")
                         installer(model["id"], port, self.progress)
                     if values:
                         self.progress("Loading the details")
@@ -428,7 +525,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, {"error": "Open this page from Display Setup again."})
         try:
             size = int(self.headers.get("Content-Length", 0))
-            if not 0 <= size <= 20000:
+            if not 0 <= size <= 100000:
                 raise ValueError
             body = json.loads(self.rfile.read(size) or b"{}")
             action = ACTIONS[self.path]
@@ -453,7 +550,11 @@ def do_board(server, body):
             published = pool.submit(published_version)
             info = look_at_board()
             info["published"] = published.result()
-        info["current"] = info["software"] and up_to_date(info["version"], info["published"], info["ours"])
+        if FROM_RELEASE:
+            info["ours"] = info["published"]  # what this app would install
+        known = info["published"] or info["ours"]
+        info["current"] = info["software"] and (up_to_date(info["version"], info["published"], info["ours"] or known)
+                                                if known else bool(info["version"]))  # offline: only the config can be loaded
         server.job.saved = info.pop("saved")
         return {**info, "matches": matching(server.job.saved)}
     finally:
@@ -470,9 +571,8 @@ def do_save(server, body):
     return {"profile": profile, **configs(server)}
 
 
-def do_browse(server, body):
-    source = pick_file()
-    profile = import_config(source) if source else None
+def do_import(server, body):
+    profile = import_config(str(body.get("filename") or ""), str(body.get("text") or ""))
     return {"profile": profile, **configs(server)}
 
 
@@ -492,8 +592,9 @@ def do_quit(server, body):
 ACTIONS = {
     "/displays": lambda server, body: configs(server),
     "/save": do_save,
-    "/browse": do_browse,
+    "/import": do_import,
     "/test-vrm": lambda server, body: {"message": test_vrm(str(body.get("profile") or ""))},
+    "/test-switchbot": lambda server, body: {"message": test_switchbot(str(body.get("profile") or ""))},
     "/ports": lambda server, body: {"ports": usb.list_ports(usb.esptool_python())},
     "/board": do_board,
     "/setup": do_setup,
@@ -536,7 +637,28 @@ def close_other():
     return None
 
 
+def self_check():
+    """For the Windows build: is everything the program needs inside it, and does it start?"""
+    done = subprocess.run([*usb.esptool_command(usb.esptool_python()), "version"], capture_output=True, text=True)
+    assert "5.2.0" in done.stdout, "esptool doesn't run"
+    usb.list_ports(usb.esptool_python())
+    from_version_h("FW_VERSION")
+    manifest = get_release_file("manifest.json", 4096)
+    assert signed_by_us(manifest, get_release_file("manifest.sig", 200)), "the latest release's signature isn't ours"
+    assert not signed_by_us(manifest + b" ", get_release_file("manifest.sig", 200)), "a changed file passes as signed"
+    server = make_server()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    with urllib.request.urlopen(f"http://127.0.0.1:{server.server_port}/", timeout=10) as reply:
+        assert b"Display Setup" in reply.read(), "the page doesn't open"
+    server.shutdown()
+    print("Display Setup has everything it needs.")
+
+
 def main():
+    if "--self-check" in sys.argv:
+        return self_check()
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(errors="replace")  # a display's name may have letters this window can't show
     if busy := close_other():
         print("Display Setup is already open and setting up a display. Use that one.")
         webbrowser.open(busy)
@@ -560,4 +682,12 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as e:
+        if not usb.FROZEN:
+            raise
+        print(f"Display Setup couldn't open ({type(e).__name__}: {e}).")
+        if "--self-check" in sys.argv:
+            sys.exit(1)
+        input("Press Enter to close this window.")
