@@ -108,7 +108,7 @@ Match MPPTs by their `CustomName` (Driver, Passenger), never by device instance 
 * Keep the data flowing by publishing a keepalive to `R/<portalId>/keepalive` every 30s (the broker's keepalive timeout is 60s). Checked against the dbus-flashmq README on 2026-11-21: the first keepalive after connecting has an empty payload (the Cerbo republishes every subscribed value), later ones send `{"keepalive-options":["suppress-republish"]}`.
 * The end of a full republish is marked by `N/<portalId>/full_publish_completed`. Nothing is retained. Payloads are `{"value": ...}`, `{"value": null}` for an invalid value, and an empty payload when a device has gone.
 * Subscribe only to the 5.5 paths, never `N/<portalId>/#`, so the full republish stays small.
-* **Read only:** never publish to any `W/` topic. Only `R/` keepalive requests are allowed.
+* **Read only:** never publish to any `W/` topic. Only `R/` keepalive requests are allowed. (The 4.3B will be allowed to, see 8.)
 
 ### 5.5 Data points
 
@@ -362,7 +362,11 @@ Follows the Tanks mockup: one card per LPG tank, side by side.
 
 ## 8. Later (don't build yet)
 
-* Control functions (Quattro mode, input current limit), with confirm dialogs, off by default
+* **Control the trailer from the 4.3B (decision 2026-12-30, Sabrina; not built).** The 4.3B replaces "read only" (5, 7) with switching from the screen; the goal is the whole trailer. The CYD stays read only unless she says otherwise.
+  * Shelly plugs and switches: over the trailer WiFi, not Shelly's cloud, so no key is stored and it works offline (Gen2+ `/rpc/...`, Gen1 `/relay/0`; from their documentation, not tested). If a Shelly password is set, the display would need it, and it allows everything.
+  * Victron (Quattro mode, shore current limit, generator, Cerbo relays): writes to `W/` topics on the Cerbo, only over the trailer WiFi. The VRM login stays read only.
+  * Proposed rules, to confirm: show a switch as on only after the device says so; confirm before anything with consequences (heaters, inverter off, generator); nothing switches by itself, after a restart or after a lost connection; a setting that turns control off, and an optional PIN.
+  * Still to find out: what's in the trailer to control, and how each thing is switched today.
 * Temperatures from Victron sensors (SwitchBot ones: 6.13)
 * Battery power and charging
   * Show the display's own battery (added 2026-12-25). If a battery is plugged into the display, show how much power it has left. With no battery, show nothing. Label or place it so it can't be mistaken for the trailer battery. Only on boards that can measure their battery; check each board's hardware first. Where it goes on screen is still to decide.
