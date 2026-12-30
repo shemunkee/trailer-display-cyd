@@ -5,7 +5,11 @@ straight past the setup screen. Flash the firmware first, then from the project 
 
 Values come from ~/.config/trailer-display/<name>.conf, one key=value per line:
     name, wifi_ssid, wifi_password, cerbo_address, cerbo_port, gx_username,
-    gx_password, vrm_portal_id, vrm_email, vrm_token (or CYD_VRM_TOKEN)
+    gx_password, vrm_portal_id, vrm_email, vrm_token (or CYD_VRM_TOKEN),
+    SwitchBot_Token, SwitchBot_Key, SwitchBot_Sensors (all three optional)
+Capitals in a key don't matter. SwitchBot_Sensors is a comma-separated list of the
+thermometers to show, in that order, named as in the SwitchBot app; blank shows the
+first five on the account.
 The file is the whole setup: a blank value is cleared on the board too (a blank
 Cerbo address or port means venus.local and 1883). Quotes around a value are
 dropped. A line starting with # is a comment; a # inside a value is kept.
@@ -45,7 +49,11 @@ KEYS = {
     "vrm_portal_id": "portal",
     "vrm_email": "vrm_user",
     "vrm_token": "vrm_token",
+    "switchbot_token": "sb_token",
+    "switchbot_key": "sb_key",
+    "switchbot_sensors": "sb_names",
 }
+SENSORS_MAX, SENSOR_NAME_MAX = 5, 20  # as in src/switchbot.h
 ALIASES = {"cyd_vrm_token": "vrm_token"}
 # Old hotspot values, and the one-shot "Run setup" flag that would open setup again
 STALE = {"hs_ssid", "hs_pass", "setup"}
@@ -101,6 +109,18 @@ def check_values(values):
     v["cerbo_address"] = v["cerbo_address"] or "venus.local"
     v["vrm_portal_id"] = v["vrm_portal_id"].lower()
     v["vrm_token"] = v["vrm_token"].removeprefix("Token ").strip()
+    for key in ("switchbot_token", "switchbot_key"):
+        if not re.fullmatch(r"[!-~]*", v[key]):
+            raise SetupError(f"{key} has a space or a character a key can't have. Copy it again.")
+    if bool(v["switchbot_token"]) != bool(v["switchbot_key"]):
+        raise SetupError("SwitchBot needs both the token and the key. Fill in both, or leave both blank.")
+    names = [name.strip() for name in v["switchbot_sensors"].split(",") if name.strip()]
+    if len(names) > SENSORS_MAX:
+        raise SetupError(f"switchbot_sensors can list at most {SENSORS_MAX} sensors.")
+    if any(len(name.encode()) > SENSOR_NAME_MAX for name in names):
+        raise SetupError(f"switchbot_sensors has a name longer than {SENSOR_NAME_MAX} characters. "
+                         "Shorten it in the SwitchBot app and here.")
+    v["switchbot_sensors"] = ",".join(names)
     for key, value in v.items():
         if len(value.encode()) > 1000:
             raise SetupError(f"{key} is too long.")

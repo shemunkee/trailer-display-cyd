@@ -174,9 +174,19 @@ These paths are my best understanding of Venus OS. **Verify every one against th
 * MQTT is closed during a check or install (two TLS sessions don't fit in RAM next to LVGL), then reconnects. A check takes a few seconds; the screens may briefly show NO CONNECTION.
 * **Installs by itself (decision 2026-11-22, Sabrina: "I want new releases to auto-update so he doesn't have to do anything"; was: never without a tap):** when the check at sleep finds a newer signed version, it installs right away with the screen off (one found from Settings installs at the next sleep), so nobody has to do anything and nobody is interrupted. It stays dark while installing; a tap during it wakes the screen and shows the progress bar. After a failure it waits for the next check or a tap. It doesn't start while a just-installed version is still in its first 60 s. Manual install stays: a blue `UPDATE` label top left on the data screens (tap, then "Update to X?" Later / Install) and Install X in the Data source menu install straight away, with a full-screen progress bar ("Keep it plugged in"). The board restarts when done. While installing, MQTT is closed, so an alarm in that minute shows after the restart.
 * Testing a release before it goes out: flash it by USB to a separate test board first (no test channel, decided 2026-11-22). GitHub's "latest" link skips pre-releases, so a release must be published as a normal (latest) release for displays to see it.
+* **Dropped downloads (1.0.8):** the WiFi dropping used to end an install (three times on Sabrina's display, 2026-12-27). Now it reconnects and asks for the rest of the file (HTTP Range), and gives up after five tries in a row that bring nothing. The SHA-256 still covers the whole file. The real reason is shown instead of "Aborted".
 * **Rollback:** the bootloader's app rollback is on. A new version must run 60 s before it's marked good; if it crashes or resets before that, the bootloader goes back to the previous version, and the menu shows "last update was undone".
 * **Making a release** (on the laptop): bump `FW_VERSION`, commit, run `python tools/make_release.py` (builds both boards, signs, checks the signature against `ota_pubkey.h`, writes `dist/v<version>/`), then publish a GitHub release tagged `v<version>` with the four files. `tools/ota_keygen.py` made the key pair once.
 * Not built yet: a browser flasher (ESP Web Tools on GitHub Pages) for the first flash of a new unit.
+
+### 5.8 SwitchBot thermometers (optional, 1.0.8)
+
+* **Decision (2026-12-30, Sabrina):** the display asks SwitchBot's cloud directly; the token and key come from the config file like everything else (6.9). They don't pass through Victron or VRM.
+* SwitchBot API v1.1 (`api.switch-bot.com`): `GET /v1.1/devices` once per start to find each sensor's ID by its name, then `GET /v1.1/devices/<id>/status` per sensor for temperature (Celsius), humidity and battery. Each request carries the token, a time, a random value and an HMAC-SHA256 signature made with the key. The answers don't say when a sensor last reported, so "Updated" is when the display asked.
+* **The key can control the whole SwitchBot account, locks included, and SwitchBot has no read-only keys.** Sabrina knows this and chose it. The code only sends GET requests, only to that host, follows no redirects and never logs the token or key. A lost or stolen display means: get a new token in the SwitchBot app. A separate SwitchBot account for the trailer would remove the risk with no change here but the config.
+* The time comes from NTP (`pool.ntp.org`, `time.google.com`), refreshed every 12 h. TLS is checked against Amazon Root CA 1 and the Starfield root (`include/switchbot_ca.h`).
+* **Only while the Temperatures page is open:** at once when it opens, then every minute (at most 5 requests a minute; the limit is 10,000 a day). Two secure connections don't fit in memory, so MQTT closes first and reconnects after; a new Victron alarm in those seconds shows after the reconnect. Waking on that page reads the temperatures before Victron. Leaving the page stops it.
+* After a failure it tries again in 30 s; after a refused key, in 5 minutes.
 
 ## 6. Screens
 
@@ -195,7 +205,7 @@ These paths are my best understanding of Venus OS. **Verify every one against th
 
 ### 6.2 Navigation
 
-* Bottom bar, 40px tall, on every main screen: seven icon buttons, in order Overview, Battery, Solar, AC, Tanks, Alarms, Settings (Tanks added 2026-11-25). 3px between buttons as in the mockup, so each is about 40px wide; the active bar is 20px, and the alarm dot sits 5px from the top and 9px from the right.
+* Bottom bar, 40px tall, on every main screen: seven icon buttons, in order Overview, Battery, Solar, AC, Tanks, Alarms, Settings (Tanks added 2026-11-25). With SwitchBot set up there are eight, about 34px wide: Temperatures sits between Tanks and Alarms (1.0.8). 3px between buttons as in the mockup, so each is about 40px wide; the active bar is 20px, and the alarm dot sits 5px from the top and 9px from the right.
 * Active screen: card background behind the icon plus a blue bar on top
 * Red dot on the Alarms icon when any alarm or warning is active
 * No swipes. Taps only (resistive touch).
@@ -279,7 +289,7 @@ All settings saved in NVS.
 * When rerunning setup, non-secret values (SSIDs, broker host/port, portal ID, VRM email) are prefilled. Passwords, GX password and token only show "Saved" / Replace; a blank field keeps the saved value.
 * A Cancel button (shown only when settings already exist) restarts without saving
 * The page checks: a WiFi is entered, port 1-65535, WiFi password empty (open network) or 8+ characters; warns if the VRM portal ID, email or token is missing (no cloud fallback). A pasted `Token ` prefix is stripped.
-* **Setup over USB (decision 2026-12-18, Sabrina: option 1; built for the CYD 2026-12-25).** `python tools/usb_setup.py <name>` loads the setup values over the USB cable after the firmware is flashed, from a per-display config file on the laptop outside the project (`~/.config/trailer-display/<name>.conf`; refused if other users can read it): display name, WiFi SSID and password, Cerbo address and port, GX username and password, VRM portal ID, email and token. The board then boots straight past the setup screen. The file is the whole setup: blank values are cleared on the board (blank Cerbo address and port mean the defaults). Same checks as the setup page. It also refuses the Cerbo's own WiFi name (`venus-...`) as its address. The VRM token key is `vrm_token` or `CYD_VRM_TOKEN`; other keys are ignored and named. It reads the whole `nvs` partition, replaces only these keys in `net` (and removes `hs_ssid`, `hs_pass` and `setup`), and copies every other entry back byte for byte, so touch calibration, settings and `ap_pass` stay. It asks before writing and reads back to check; until that passes, the old storage is kept in an owner-only backup file beside the config. `--dry-run` changes nothing. Values go from the laptop to the board only, never printed, and never into source, git or a release. The setup screen stays for anyone without the tool. The new larger board can use it as is if it keeps the same `net` keys (still to check on that board).
+* **Setup over USB (decision 2026-12-18, Sabrina: option 1; built for the CYD 2026-12-25).** `python tools/usb_setup.py <name>` loads the setup values over the USB cable after the firmware is flashed, from a per-display config file on the laptop outside the project (`~/.config/trailer-display/<name>.conf`; refused if other users can read it): display name, WiFi SSID and password, Cerbo address and port, GX username and password, VRM portal ID, email and token. The board then boots straight past the setup screen. The file is the whole setup: blank values are cleared on the board (blank Cerbo address and port mean the defaults). Same checks as the setup page. It also refuses the Cerbo's own WiFi name (`venus-...`) as its address. The VRM token key is `vrm_token` or `CYD_VRM_TOKEN`. Optional: `SwitchBot_Token`, `SwitchBot_Key` and `SwitchBot_Sensors` (5.8; names separated by commas), only set this way or in Display Setup, not on the phone page, which keeps them. Other keys are ignored and named. It reads the whole `nvs` partition, replaces only these keys in `net` (and removes `hs_ssid`, `hs_pass` and `setup`), and copies every other entry back byte for byte, so touch calibration, settings and `ap_pass` stay. It asks before writing and reads back to check; until that passes, the old storage is kept in an owner-only backup file beside the config. `--dry-run` changes nothing. Values go from the laptop to the board only, never printed, and never into source, git or a release. The setup screen stays for anyone without the tool. The new larger board can use it as is if it keeps the same `net` keys (still to check on that board).
 * **Display Setup, the Mac app (built 2026-12-25, new flow 2026-12-27).** `tools/Display Setup.command` (double-click) runs `tools/setup_app.py`, which opens a page in the browser with three screens, Back and Next between them:
   1. **Display:** notices a display being plugged in or unplugged by itself, with a Refresh button. The chip gives the board type, and the CYD's software reports its screen type at start. An ESP32-S3 shows as "Looks like a Waveshare 4.3B": it can't be set up until its software exists, but its config can be made.
   2. **Config:** pick a saved `.conf` file from the config folder above, or make or edit one on the page. None is picked for you. Refresh list rereads the folder. Browse opens the Mac's file picker for a config anywhere else, and copies it into the config folder (owner only, never over a different file); the original stays.
@@ -322,6 +332,14 @@ Follows the Tanks mockup: one card per LPG tank, side by side.
 * Sensor problem (Status not Ok, or no Level): percent and pounds show `--` with a small amber "sensor" note under it, the bar is empty, and Status names the problem in amber with short words that fit the row: No signal (Disconnected), Shorted (Short circuited), Unknown, Config error. The log gives the full Venus name.
 * No tank alarms (not asked for; Cerbo tank alarms don't work for every tank type).
 
+### 6.13 Temperatures (1.0.8)
+
+* Only on a display whose config has a SwitchBot token and key. One line per sensor, up to five: name, temperature in °F, humidity. The order is the config's `SwitchBot_Sensors`, or the first five thermometers on the account if that's blank.
+* No temperature warnings or colors (Sabrina, 2026-12-30: ignore the fridge warnings).
+* An empty battery symbol after the name at 20% battery or less. `--` when a sensor has no reading or isn't on the account.
+* Top right: `SWITCHBOT • Updated just now`, or in amber NO WIFI, SWITCHBOT KEY REFUSED, SWITCHBOT NOT ANSWERING or NO SENSORS FOUND. Temperatures turn grey after 5 minutes without a reading.
+* One label per column, not per value, to spare LVGL's memory.
+
 ## 7. Security and privacy rules
 
 * Read only. Never publish to `W/` topics.
@@ -329,14 +347,14 @@ Follows the Tanks mockup: one card per LPG tank, side by side.
 * Never print secrets to serial logs. Mask them (for example `Token ****abcd`). Passwords log only as set/empty; the setup WiFi password is shown on screen, never logged.
 * NVS is not encrypted in v1, so someone with the board in hand could read the saved values. Turning on ESP32 flash encryption is hard to undo, so it's left out; the read-only VRM user limits the damage.
 * Cloud mode always verifies TLS certificates
-* No telemetry. The only other server is GitHub, for update checks (5.7): it receives a plain download request, nothing about the system.
+* No telemetry. The only other servers are GitHub, for update checks (5.7), which receives a plain download request and nothing about the system, and, only with SwitchBot set up, SwitchBot and a time server (5.8).
 * Updates install only when signed with Sabrina's key, never to an older version, and roll back if they don't run (5.7). They install on their own while the screen sleeps.
 * No notifications, emails or messages sent from the device
 
 ## 8. Later (don't build yet)
 
 * Control functions (Quattro mode, input current limit), with confirm dialogs, off by default
-* Temperature screens (tanks were built in 1.0.4, see 6.12)
+* Temperatures from Victron sensors (SwitchBot ones: 6.13)
 * Battery power and charging
   * Show the display's own battery (added 2026-12-25). If a battery is plugged into the display, show how much power it has left. With no battery, show nothing. Label or place it so it can't be mistaken for the trailer battery. Only on boards that can measure their battery; check each board's hardware first. Where it goes on screen is still to decide.
     * Checked 2026-12-27, from the makers' schematics: neither board can measure a battery as it comes.
@@ -492,3 +510,4 @@ Follows the Tanks mockup: one card per LPG tank, side by side.
 | 2026-12-27 | Fixed two memory bugs, both seen on Sabrina's display with a logging build: opening Tanks froze the display (6.2), and every update check failed (5.7). Goes out as 1.0.6. Displays on 1.0.4 or 1.0.5 can't fetch it over WiFi and need it once over USB. Confirmed on Sabrina's display: Tanks opens with both tanks, and the update check reaches GitHub ("up to date"). Installing over WiFi still to be tested. |
 | 2026-12-27 | Display Setup: recognizes a config that's already on the display and skips choosing one; says "up to date" or "needs update" (6.9). Tested with pretend displays only. No firmware change. |
 | 2026-12-27 | 1.0.7: WiFi and data link off while the screen is off; Alarms or the last page on waking (6.10, 6.11); update check before sleeping only (5.7); share of the total on the AC and DC tiles (6.3); DC load on Battery in place of Time to go, opened by tapping the SOC ring or the DC tile, DC loads screen removed (6.3, 6.4); data status line with age (5.6); sleep photo on one display (6.10); reconnects start with whichever of Cerbo and VRM worked last (5.3). Tested in the simulator and with a pretend WiFi and Cerbo, not yet on a board. |
+| 2026-12-30 | 1.0.8, not published: Temperatures page from SwitchBot (5.8, 6.13), three optional config lines (6.9), and updates that carry on after a dropped connection (5.7). Tested on the Mac with stand-in servers, not yet on a display. Flash 96%, photos included. |

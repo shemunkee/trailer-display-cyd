@@ -14,7 +14,9 @@
 #include "settings_screen.h"
 #include "snooze.h"
 #include "solar_screen.h"
+#include "switchbot.h"
 #include "tanks_screen.h"
+#include "temps_screen.h"
 #include "theme.h"
 #include "ui.h"
 #include "update_ui.h"
@@ -40,7 +42,7 @@ static Page current = Page::Overview;
 static lv_timer_t* updateTimer;
 
 static const uint8_t* const ICON_DATA[PAGE_COUNT] = {
-    nav_icon_home, nav_icon_battery, nav_icon_solar, nav_icon_ac, nav_icon_tanks, nav_icon_alarms, nav_icon_settings,
+    nav_icon_home, nav_icon_battery, nav_icon_solar, nav_icon_ac, nav_icon_tanks, nav_icon_temps, nav_icon_alarms, nav_icon_settings,
 };
 static bool alarmCheckDue = false;  // woke up: show Alarms once live data says there is one
 static bool jumpedToAlarms = false;  // Alarms opened by itself, and nobody has tapped the bar since
@@ -58,11 +60,14 @@ static void showDataStatus() {
 void nav_show(Page p) {
   current = p;
   showDataStatus();
+  switchbot_show(p == Page::Temps);
+  if (p == Page::Temps) mqtt_link_nudge();
   for (int i = 0; i < PAGE_COUNT; i++) {
     if (i == (int)p) lv_obj_remove_flag(pages[i], LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(pages[i], LV_OBJ_FLAG_HIDDEN);
   }
   for (int i = 0; i < PAGE_COUNT; i++) {
+    if (!buttons[i].btn) continue;
     bool on = i == (int)p;
     lv_obj_set_style_bg_opa(buttons[i].btn, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
     lv_obj_set_style_image_recolor(buttons[i].icon, lv_color_hex(on ? TEXT : MUTED), 0);
@@ -96,6 +101,7 @@ static void showPageAfterWaking(const VictronData& d) {
 }
 
 void nav_woke() {
+  switchbot_show(current == Page::Temps);
   alarmCheckDue = true;
   nav_refresh();  // nothing was drawn while asleep: grey the old values straight away
 }
@@ -126,12 +132,13 @@ static void buildBar(lv_obj_t* scr) {
   lv_obj_set_style_border_color(bar, lv_color_hex(DIVIDER), 0);
   lv_obj_set_style_pad_hor(bar, PAD, 0);
   lv_obj_set_style_pad_ver(bar, 4, 0);
-  lv_obj_set_style_pad_column(bar, 3, 0);  // as in the mockup; seven buttons of about 40px
+  lv_obj_set_style_pad_column(bar, 3, 0);  // as in the mockup; seven buttons of about 40px, eight of 34
   lv_obj_set_flex_flow(bar, LV_FLEX_FLOW_ROW);
   lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
   lv_obj_remove_flag(bar, LV_OBJ_FLAG_SCROLLABLE);
 
   for (int i = 0; i < PAGE_COUNT; i++) {
+    if (i == (int)Page::Temps && !switchbot_configured()) continue;
     NavButton& b = buttons[i];
     b.btn = lv_obj_create(bar);
     lv_obj_remove_style_all(b.btn);
@@ -211,13 +218,22 @@ static const char* problem(const LinkStatus& ls) {
 // Updates the line at the top right; true if the values below it are live
 static bool updateDataStatus(const LinkStatus& ls) {
   const char* what = problem(ls);
+  bool live = !what;
   char ago[24] = "no data yet", text[56];
-  if (ls.lastDataMs) fmtAgo(ago, sizeof(ago), ls.lastDataMs);
+  uint32_t dataMs = ls.lastDataMs;
+  const char* source = ls.mode == LinkMode::Cloud ? "VRM" : "CERBO";
+  if (current == Page::Temps) {  // its values come from SwitchBot
+    what = temps_screen_problem();
+    dataMs = temps_screen_read_ms();
+    source = "SWITCHBOT";
+  }
+  if (dataMs) fmtAgo(ago, sizeof(ago), dataMs);
   if (what) snprintf(text, sizeof(text), "%s " LV_SYMBOL_BULLET " %s", what, ago);
-  else snprintf(text, sizeof(text), "%s " LV_SYMBOL_BULLET " Updated %s", ls.mode == LinkMode::Cloud ? "VRM" : "CERBO", ago);
+  else if (!dataMs && current == Page::Temps) snprintf(text, sizeof(text), "%s " LV_SYMBOL_BULLET " Asking...", source);
+  else snprintf(text, sizeof(text), "%s " LV_SYMBOL_BULLET " Updated %s", source, ago);
   ui_set_text(dataStatus, text);
   ui_set_color(dataStatus, what ? WARN : MUTED);
-  return !what;
+  return live;
 }
 
 static void onUpdate(lv_timer_t*) {
@@ -238,6 +254,7 @@ static void onUpdate(lv_timer_t*) {
   tanks_screen_update(d);
   int active = alarms_screen_update(d);
   ui_set_dim(false);
+  if (switchbot_configured()) temps_screen_update();
   settings_screen_update();
   update_ui_tick(isDataPage(current));
 
@@ -272,6 +289,7 @@ void nav_begin() {
   solar_screen_create(pages[(int)Page::Solar]);
   ac_screen_create(pages[(int)Page::Ac]);
   tanks_screen_create(pages[(int)Page::Tanks]);
+  if (switchbot_configured()) temps_screen_create(pages[(int)Page::Temps]);
   settings_screen_create(pages[(int)Page::Settings]);
   alarms_screen_create(pages[(int)Page::Alarms]);
 

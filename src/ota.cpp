@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <HTTPClient.h>
 #include <Update.h>
+#include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <esp_ota_ops.h>
 #include <mbedtls/pk.h>
@@ -138,7 +139,8 @@ static bool isRedirect(int code) { return code == 301 || code == 302 || code == 
 // GitHub answers with a redirect to its file host. Each host is checked against
 // one short list of roots at a time: all of them at once ran out of memory, which
 // shows up as a failed certificate check. The likely list goes first.
-static bool open(HTTPClient& http, WiFiClientSecure& tls, String url, char* err, size_t errLen) {
+// from > 0: only the rest of the file, to carry on after a dropped connection
+static bool open(HTTPClient& http, WiFiClientSecure& tls, String url, char* err, size_t errLen, uint32_t from = 0) {
   static const char* const LISTS[] = {OTA_CA_GITHUB, OTA_CA_FILES, OTA_CA_SPARE};
   constexpr int LIST_COUNT = sizeof(LISTS) / sizeof(LISTS[0]);
   tls.setHandshakeTimeout(15);
@@ -164,6 +166,7 @@ static bool open(HTTPClient& http, WiFiClientSecure& tls, String url, char* err,
         snprintf(err, errLen, "Couldn't start HTTPS");
         return false;
       }
+      if (from) http.addHeader("Range", "bytes=" + String(from) + "-");
       code = http.GET();
       if (code >= 0) break;
       char tlsErr[64] = "";
@@ -175,7 +178,7 @@ static bool open(HTTPClient& http, WiFiClientSecure& tls, String url, char* err,
       if (!certRefused) return false;  // another list wouldn't help
     }
     if (code < 0) return false;
-    if (code == 200) return true;
+    if (code == (from ? 206 : 200)) return true;
     String next = isRedirect(code) ? http.getLocation() : String();
     http.end();
     tls.stop();
@@ -318,68 +321,101 @@ static void installFailed(const char* why) {
   setState(OtaState::InstallFailed, why);
 }
 
+static constexpr int MAX_STUCK = 5;
+
+static bool waitForWifi() {
+  if (WiFi.status() == WL_CONNECTED) return true;
+  WiFi.reconnect();
+  uint32_t start = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - start < 20000) delay(100);
+  return WiFi.status() == WL_CONNECTED;
+}
+
 static void install() {
   OtaStatus st = ota_status();
   edit([](OtaStatus& s) { s.progress = 0; });
   setState(OtaState::Installing);
   Serial.printf("OTA: installing %s\n", st.latest);
 
-  WiFiClientSecure tls;
-  HTTPClient http;
-  char err[48];
-  if (!open(http, tls, releaseUrl((String("download/v") + st.latest + "/" + binFile).c_str()), err, sizeof(err))) {
-    installFailed(err);
-    return;
-  }
-  if (http.getSize() != (int)binSize) {
-    http.end();
-    installFailed("File size doesn't match the manifest");
-    return;
-  }
-  if (!Update.begin(binSize, U_FLASH)) {
-    http.end();
-    installFailed(Update.errorString());
-    return;
-  }
-
-  mbedtls_sha256_context sha;
-  mbedtls_sha256_init(&sha);
-  mbedtls_sha256_starts(&sha, 0);
+  String url = releaseUrl((String("download/v") + st.latest + "/" + binFile).c_str());
   constexpr size_t BUF = 2048;
   std::unique_ptr<uint8_t[]> bufHolder(new uint8_t[BUF]);  // heap, only while installing
   uint8_t* buf = bufHolder.get();
-  auto* s = http.getStreamPtr();
-  uint32_t written = 0, last = millis();
-  bool ok = true;
-  while (written < binSize) {
-    int n = s->available();
-    if (n <= 0) {
-      if (!http.connected() || millis() - last > HTTP_TIMEOUT_MS) {
-        ok = false;
-        break;
-      }
-      delay(2);
+  mbedtls_sha256_context sha;
+  mbedtls_sha256_init(&sha);
+  mbedtls_sha256_starts(&sha, 0);
+  uint32_t written = 0;
+  char why[48] = "";
+  bool begun = false, flashFailed = false;
+  int stuck = 0;  // tries in a row that brought nothing new
+
+  // The WiFi can drop during a download this long (seen 2026-12-27), so carry on from
+  // where it stopped. The SHA-256 at the end covers the whole file, however many parts.
+  while (written < binSize && !flashFailed && stuck < MAX_STUCK) {
+    uint32_t before = written;
+    if (!waitForWifi()) {
+      strlcpy(why, "WiFi dropped", sizeof(why));
+      stuck++;
       continue;
     }
-    size_t got = s->readBytes(buf, min((size_t)n, min(BUF, (size_t)(binSize - written))));
-    if (Update.write(buf, got) != got) {
-      ok = false;
-      break;
+    WiFiClientSecure tls;
+    HTTPClient http;
+    if (open(http, tls, url, why, sizeof(why), written)) {
+      if (http.getSize() != (int)(binSize - written)) {
+        strlcpy(why, "File size doesn't match the manifest", sizeof(why));
+        http.end();
+        break;
+      }
+      if (!begun && !Update.begin(binSize, U_FLASH)) {
+        strlcpy(why, Update.errorString(), sizeof(why));
+        http.end();
+        break;
+      }
+      begun = true;
+      auto* s = http.getStreamPtr();
+      uint32_t last = millis();
+      while (written < binSize) {
+        int n = s->available();
+        if (n <= 0) {
+          if (!http.connected() || millis() - last > HTTP_TIMEOUT_MS) {
+            strlcpy(why, "Download stopped", sizeof(why));
+            break;
+          }
+          delay(2);
+          continue;
+        }
+        size_t got = s->readBytes(buf, min((size_t)n, min(BUF, (size_t)(binSize - written))));
+        if (!got) {
+          if (millis() - last > HTTP_TIMEOUT_MS) {
+            strlcpy(why, "Download stopped", sizeof(why));
+            break;
+          }
+          continue;
+        }
+        if (Update.write(buf, got) != got) {
+          strlcpy(why, Update.errorString(), sizeof(why));
+          flashFailed = true;
+          break;
+        }
+        mbedtls_sha256_update(&sha, buf, got);
+        written += got;
+        last = millis();
+        uint8_t pct = written * 100ULL / binSize;
+        edit([&](OtaStatus& o) { o.progress = pct; });
+      }
+      http.end();
     }
-    mbedtls_sha256_update(&sha, buf, got);
-    written += got;
-    last = millis();
-    uint8_t pct = written * 100ULL / binSize;
-    edit([&](OtaStatus& o) { o.progress = pct; });
+    if (written < binSize) Serial.printf("OTA: stopped at %u of %u bytes: %s, WiFi %s\n", (unsigned)written,
+                                         (unsigned)binSize, why, WiFi.status() == WL_CONNECTED ? "up" : "down");
+    stuck = written > before ? 0 : stuck + 1;
   }
-  http.end();
   uint8_t hash[32];
   mbedtls_sha256_finish(&sha, hash);
   mbedtls_sha256_free(&sha);
 
-  if (!ok) {
+  if (written < binSize) {
     Update.abort();
-    installFailed(Update.hasError() ? Update.errorString() : "Download stopped");
+    installFailed(why);
     return;
   }
   char hex[65];

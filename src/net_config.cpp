@@ -17,6 +17,9 @@ void net_config_load(NetConfig& c) {
   c.portalId = prefs.getString("portal", "");
   c.vrmUser = prefs.getString("vrm_user", "");
   c.vrmToken = prefs.getString("vrm_token", "");
+  c.switchbotToken = prefs.getString("sb_token", "");
+  c.switchbotKey = prefs.getString("sb_key", "");
+  c.switchbotSensors = prefs.getString("sb_names", "");
   // Older setups had a separate Cerbo hotspot (hs_ssid, hs_pass) at 172.24.24.1;
   // now there's one WiFi. Use the hotspot only if no WiFi was saved.
   if (c.wifiSsid.isEmpty()) {
@@ -43,6 +46,9 @@ void net_config_save(const NetConfig& c) {
   prefs.putString("portal", c.portalId);
   prefs.putString("vrm_user", c.vrmUser);
   prefs.putString("vrm_token", c.vrmToken);
+  prefs.putString("sb_token", c.switchbotToken);
+  prefs.putString("sb_key", c.switchbotKey);
+  prefs.putString("sb_names", c.switchbotSensors);
   prefs.end();
 }
 
@@ -93,6 +99,7 @@ void net_config_log(const NetConfig& c) {
   Serial.printf("Net: VRM portal %s, user %s, token %s\n", mask_secret(c.portalId).c_str(),
                 mask_secret(c.vrmUser).c_str(),
                 c.vrmToken.isEmpty() ? "(empty)" : ("Token " + mask_secret(c.vrmToken)).c_str());
+  Serial.printf("Net: SwitchBot token %s, key %s\n", setOrEmpty(c.switchbotToken), setOrEmpty(c.switchbotKey));
 }
 
 void net_config_request_setup() {

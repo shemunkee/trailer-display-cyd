@@ -52,6 +52,20 @@ class Tests(unittest.TestCase):
         values, _ = usb.load_conf("me")
         self.assertEqual((values["wifi_password"], values["vrm_token"]), ("", "tok3"))
 
+    def test_switchbot_lines_kept_and_shown(self):
+        self.dir.mkdir()
+        path = self.dir / "me.conf"
+        path.write_text("wifi_ssid=Net\nSwitchBot_Token=tok1\nSwitchBot_Key=key1\n")
+        path.chmod(0o600)
+        shown = app.list_displays()[0]["values"]
+        self.assertEqual((shown["switchbot_token"], shown["switchbot_key"]), ("tok1", "key1"))
+        app.save_display("me", {**shown, "switchbot_sensors": "Fridge, Freezer"})
+        for line in ("SwitchBot_Token=tok1", "SwitchBot_Key=key1", "switchbot_sensors=Fridge, Freezer"):
+            self.assertIn(line, path.read_text().splitlines())
+        page = (Path(app.__file__).parent / "setup_app.html").read_text()
+        for key in usb.KEYS:  # every config line can be seen and edited
+            self.assertIn(f'id="{key}"', page)
+
     def test_import(self):
         other = self.dir.parent / "elsewhere"
         other.mkdir()

@@ -9,6 +9,7 @@
 
 #include "net_config.h"
 #include "ota.h"
+#include "switchbot.h"
 #include "venus_ca.h"
 #include "victron_data.h"
 
@@ -151,6 +152,7 @@ void mqtt_link_status_text(char* buf, size_t len) {
 void mqtt_link_sleep() {
   if (!task) return;
   asleep = true;
+  switchbot_show(false);
   xTaskNotifyGive(task);
 }
 
@@ -161,6 +163,10 @@ void mqtt_link_wake() {
   waking = true;
   asleep = false;
   xTaskNotifyGive(task);
+}
+
+void mqtt_link_nudge() {
+  if (task) xTaskNotifyGive(task);
 }
 
 bool mqtt_link_waking() { return waking && millis() - wakeAt < WAKE_MAX_MS; }
@@ -620,6 +626,16 @@ static void netTask(void*) {
       continue;
     }
     uint32_t wake = wakes;
+    // The Temperatures page is open: SwitchBot first, while MQTT is closed (SPEC 5.8)
+    if (switchbot_due()) {
+      if (ensureWifi()) {
+        setState(LinkState::Connecting);
+        switchbot_run();
+      } else if (!asleep) {
+        switchbot_no_wifi();
+      }
+      if (asleep) continue;
+    }
     if (!connectOnce()) {
       if (asleep || wake != wakes) continue;  // cut short by the screen going off
       waking = false;
@@ -640,6 +656,7 @@ static void netTask(void*) {
       if (millis() - lastUnseenReport > UNSEEN_REPORT_MS) reportUnseen(false);
       if (shouldSwitchToLocal()) break;
       if (ota_work_due()) break;  // update check or install: needs the memory MQTT's TLS uses
+      if (switchbot_due()) break;  // the same
       vTaskDelay(pdMS_TO_TICKS(2));
     }
     bool wifiUp = WiFi.status() == WL_CONNECTED;
@@ -659,6 +676,7 @@ static void netTask(void*) {
 
 void mqtt_link_begin() {
   net_config_load(cfg);
+  switchbot_begin(cfg.switchbotToken, cfg.switchbotKey, cfg.switchbotSensors);
   lock = xSemaphoreCreateMutex();
   if (!net_config_has_network(cfg)) {
     status.state = LinkState::NoNetwork;

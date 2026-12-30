@@ -63,6 +63,22 @@ class FakeBoard:
 
 
 class Tests(unittest.TestCase):
+    def test_switchbot_lines(self):
+        def check(extra):
+            return u.check_values(u.parse_conf(CONF + extra)[0])
+        out = check("SwitchBot_Token=tok123\nSwitchBot_Key = key456\nSwitchBot_Sensors= Fridge , Freezer,\n")
+        self.assertEqual((out["sb_token"], out["sb_key"], out["sb_names"]), ("tok123", "key456", "Fridge,Freezer"))
+        self.assertEqual([check("")[k] for k in ("sb_token", "sb_key", "sb_names")], ["", "", ""])
+        items = u.merge(board_items(), out)
+        self.assertEqual(u.saved_values(items), out)
+        self.assertEqual(u.saved_values(u.merge(items, check("")))["sb_token"], "")  # a config without it clears it
+        for bad in ("SwitchBot_Token=tok123\n", "SwitchBot_Key=key456\n", "SwitchBot_Token=tok 123\nSwitchBot_Key=k\n",
+                    "SwitchBot_Sensors=a,b,c,d,e,f\n", "SwitchBot_Sensors=" + "x" * 21 + "\n"):
+            with self.assertRaises(u.SetupError) as e:
+                check(bad)
+            self.assertNotIn("123", str(e.exception))
+            self.assertNotIn("456", str(e.exception))
+
     def test_usb_glitches_are_retried(self):
         bad = mock.Mock(returncode=2, stderr="", stdout="Reading\n\x1b[31mA fatal error occurred: Failed to enter flash "
                         "download mode (result was 0105: The format of the received message is invalid)\x1b[0m\n\x1b[0m")
