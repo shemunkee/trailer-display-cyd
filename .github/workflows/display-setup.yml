@@ -35,7 +35,7 @@ jobs:
           curl -fsSL -o esptool.zip https://github.com/espressif/esptool/releases/download/v5.2.0/esptool-v5.2.0-windows-amd64.zip
           echo "ef0522120afb5e8e673d68726c32e0de416990fc62dc313191721edeb0a74fc6  esptool.zip" | sha256sum -c
           mkdir unpacked esptool
-          unzip -q esptool.zip -d unpacked
+          python -m zipfile -e esptool.zip unpacked
           cp "$(find unpacked -name esptool.exe)" "$(find unpacked -name LICENSE)" esptool/
       - name: Build
         run: |
