@@ -365,7 +365,9 @@ Follows the Tanks mockup: one card per LPG tank, side by side.
 * **Control the trailer from the 4.3B (decision 2026-12-30, Sabrina; not built).** The 4.3B replaces "read only" (5, 7) with switching from the screen; the goal is the whole trailer. The CYD stays read only unless she says otherwise.
   * Shelly plugs and switches: over the trailer WiFi, not Shelly's cloud, so no key is stored and it works offline (Gen2+ `/rpc/...`, Gen1 `/relay/0`; from their documentation, not tested). If a Shelly password is set, the display would need it, and it allows everything.
   * Victron (Quattro mode, shore current limit, generator, Cerbo relays): writes to `W/` topics on the Cerbo, only over the trailer WiFi. The VRM login stays read only.
-  * Proposed rules, to confirm: show a switch as on only after the device says so; confirm before anything with consequences (heaters, inverter off, generator); nothing switches by itself, after a restart or after a lost connection; a setting that turns control off, and an optional PIN.
+  * **Confirmation (Sabrina, 2026-12-30):** Shelly plugs and switches act on one tap, no confirmation, whatever is plugged in. Every Victron control asks first.
+  * The touch that wakes the screen never switches anything.
+  * Proposed rules, to confirm: show a switch as on only after the device says so; nothing switches by itself, after a restart or after a lost connection; a setting that turns control off, and an optional PIN.
   * Still to find out: what's in the trailer to control, and how each thing is switched today.
 * Temperatures from Victron sensors (SwitchBot ones: 6.13)
 * Battery power and charging
