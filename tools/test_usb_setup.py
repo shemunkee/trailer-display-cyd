@@ -173,7 +173,8 @@ class Tests(unittest.TestCase):
                 self.run_update(FakeBoard(start, broken=True), folder)
             backup, = Path(folder).iterdir()
             self.assertEqual(backup.read_bytes(), start)
-            self.assertEqual(backup.stat().st_mode & 0o077, 0)
+            if u.os.name == "posix":  # Windows keeps it private through the user's own folder instead
+                self.assertEqual(backup.stat().st_mode & 0o077, 0)
 
 
 if __name__ == "__main__":
