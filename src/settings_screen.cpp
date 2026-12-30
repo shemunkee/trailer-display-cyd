@@ -9,6 +9,9 @@
 #include "net_config.h"
 #include "ota.h"
 #include "settings.h"
+#include "nav.h"
+#include "switchbot.h"
+#include "temps_screen.h"
 #include "theme.h"
 #include "ui.h"
 #include "update_ui.h"
@@ -161,7 +164,7 @@ static void runCalibration(void*) {
   lv_display_trigger_activity(nullptr);  // don't snooze straight away
 }
 
-enum MenuAction { RUN_SETUP, RECALIBRATE, UPDATES, CLOSE };
+enum MenuAction { RUN_SETUP, RECALIBRATE, SENSORS, UPDATES, CLOSE };
 
 static bool updateReady(const OtaStatus& st) {
   return st.state == OtaState::Available || st.state == OtaState::InstallFailed;
@@ -182,6 +185,11 @@ static void onMenu(lv_event_t* e) {
     return;
   }
   closeMenu();
+  if (action == SENSORS) {  // SPEC 6.13
+    nav_show(Page::Temps);
+    temps_screen_choose();
+    nav_refresh();
+  }
   if (action == RUN_SETUP) net_config_request_setup();  // restarts into setup
   // After this event finishes, so LVGL isn't in the middle of handling the tap
   else if (action == RECALIBRATE) lv_async_call(runCalibration, nullptr);
@@ -189,7 +197,7 @@ static void onMenu(lv_event_t* e) {
 
 static lv_obj_t* menuButton(lv_obj_t* card, const char* text, MenuAction action) {
   lv_obj_t* b = lv_button_create(card);
-  lv_obj_set_size(b, lv_pct(100), 32);
+  lv_obj_set_size(b, lv_pct(100), switchbot_configured() ? 28 : 32);  // one more button has to fit
   lv_obj_set_style_bg_color(b, lv_color_hex(BUTTON_BG), 0);
   lv_obj_set_style_border_width(b, 1, 0);
   lv_obj_set_style_border_color(b, lv_color_hex(DIVIDER), 0);
@@ -221,7 +229,7 @@ static void openMenu(lv_event_t*) {
   lv_obj_set_style_border_color(card, lv_color_hex(DIVIDER), 0);
   lv_obj_set_style_radius(card, RADIUS, 0);
   lv_obj_set_style_pad_all(card, PAD, 0);
-  lv_obj_set_style_pad_row(card, GAP, 0);
+  lv_obj_set_style_pad_row(card, switchbot_configured() ? 6 : GAP, 0);
   lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
   lv_obj_remove_flag(card, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_center(card);
@@ -235,6 +243,7 @@ static void openMenu(lv_event_t*) {
   }
   menuButton(card, "Run setup", RUN_SETUP);
   menuButton(card, "Recalibrate touch", RECALIBRATE);
+  if (switchbot_configured()) menuButton(card, "Temperature sensors", SENSORS);
   updateBtnLabel = menuButton(card, "Check for updates", UPDATES);
   updateStatus = ui_text(card, "", &lv_font_montserrat_10, MUTED);
   lv_obj_set_width(updateStatus, lv_pct(100));

@@ -7,10 +7,16 @@
 #include <Arduino.h>
 
 constexpr int SWITCHBOT_MAX = 5;           // rows on the page
+constexpr int SWITCHBOT_LIST_MAX = 20;      // thermometers to choose from
 constexpr size_t SWITCHBOT_NAME_MAX = 20;  // bytes
 
-struct SwitchbotSensor {
+struct SwitchbotDevice {
+  char id[17] = "";
   char name[SWITCHBOT_NAME_MAX + 1] = "";
+};
+
+struct SwitchbotSensor {
+  SwitchbotDevice device;
   float tempC = NAN, humidity = NAN;  // NAN: no reading
   int8_t battery = -1;                // percent, -1 unknown
 };
@@ -24,12 +30,16 @@ struct SwitchbotStatus {
   SwitchbotProblem problem = SwitchbotProblem::None;
 };
 
-void switchbot_begin(const String& token, const String& key, const String& names);
+void switchbot_begin(const String& token, const String& key);
 bool switchbot_configured();
 
 // From the UI
 void switchbot_show(bool open);  // the Temperatures page opened or closed
 SwitchbotStatus switchbot_status();
+// Every thermometer on the account, up to max; 0 until the first answer
+int switchbot_list(SwitchbotDevice* out, int max);
+// Which to show, in order, saved on the display. None = the first ones on the account.
+void switchbot_choose(const SwitchbotDevice* devices, int count);
 
 // From the network task
 bool switchbot_due();      // the page is open and the values are a minute old

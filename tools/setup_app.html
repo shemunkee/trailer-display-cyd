@@ -70,10 +70,9 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:14px 0 0;font
 <label for="gx_password">GX password (only if the Cerbo asks for one)</label><input id="gx_password" maxlength="128" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" data-1p-ignore data-lpignore="true">
 </fieldset>
 <fieldset><legend>SwitchBot (optional)</legend>
-<p class="note">Shows your SwitchBot thermometers on the display. The key can control everything on that SwitchBot account, locks included, so anyone who takes the display could get at them.</p>
+<p class="note">Shows your SwitchBot thermometers on the display. Choose which ones there, in Settings > Data source. The key can control everything on that SwitchBot account, locks included, so anyone who takes the display could get at them.</p>
 <label for="switchbot_token">Token</label><input id="switchbot_token" maxlength="256" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" data-1p-ignore data-lpignore="true">
 <label for="switchbot_key">Secret key</label><input id="switchbot_key" maxlength="128" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" data-1p-ignore data-lpignore="true">
-<label for="switchbot_sensors">Sensors to show, up to 5, separated by commas (blank: the first 5)</label><input id="switchbot_sensors" maxlength="120" placeholder="Fridge, Freezer" spellcheck="false">
 </fieldset>
 <div class="actions"><button class="main" id="save">Save</button><button type="button" id="cancel">Cancel</button></div>
 </form>
@@ -94,7 +93,7 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:14px 0 0;font
 </main>
 <script>
 const $=id=>document.getElementById(id), key=location.hash.slice(1);
-const FIELDS=['name','wifi_ssid','wifi_password','vrm_portal_id','vrm_email','vrm_token','cerbo_address','cerbo_port','gx_username','gx_password','switchbot_token','switchbot_key','switchbot_sensors'];
+const FIELDS=['name','wifi_ssid','wifi_password','vrm_portal_id','vrm_email','vrm_token','cerbo_address','cerbo_port','gx_username','gx_password','switchbot_token','switchbot_key'];
 const OTHER={cyd_ili9341:'cyd_st7789',cyd_st7789:'cyd_ili9341'};
 // profile: the chosen config, '' for a new one, null for none yet
 // matches: the configs that are exactly what's on the display now
@@ -111,7 +110,7 @@ async function call(path, body={}){
 }
 const LABELS={wifi_ssid:'The WiFi network name',wifi_password:'The WiFi password',cerbo_port:'The Cerbo port',cerbo_address:'The Cerbo address',
   vrm_portal_id:'The VRM portal ID',vrm_email:'The VRM email',vrm_token:'The VRM token',gx_username:'The GX username',gx_password:'The GX password',
-  switchbot_token:'The SwitchBot token',switchbot_key:'The SwitchBot key',switchbot_sensors:'The SwitchBot sensor list'};
+  switchbot_token:'The SwitchBot token',switchbot_key:'The SwitchBot key'};
 const plain=t=>t.replace(/^name can/,'The display name can').replace(/^[a-z_]+(?= )/,k=>LABELS[k]||k);
 function msg(id,text,kind=''){ $(id).textContent=text; $(id).className='msg '+kind }
 function el(tag,props,...kids){ const e=Object.assign(document.createElement(tag),props); e.append(...kids); return e }
@@ -146,7 +145,7 @@ function choose(p,edit=p===''){
   $('facts').replaceChildren(...rows([['Display name',v.name||'(none)'],['WiFi',v.wifi_ssid||'Not filled in yet'],['WiFi password',v.wifi_password||'(none)'],
     ['VRM portal ID',v.vrm_portal_id||'(none)'],['VRM email',v.vrm_email||'(none)'],['VRM token',v.vrm_token||'(none)'],
     ['Cerbo',(v.cerbo_address||'venus.local')+':'+(v.cerbo_port||'1883')],...(v.gx_username||v.gx_password?[['GX username',v.gx_username||'(none)'],['GX password',v.gx_password||'(none)']]:[]),
-    ...(v.switchbot_token||v.switchbot_key?[['SwitchBot token',v.switchbot_token||'(none)'],['SwitchBot key',v.switchbot_key||'(none)'],['SwitchBot sensors',v.switchbot_sensors||'(the first 5)']]:[])]));
+    ...(v.switchbot_token||v.switchbot_key?[['SwitchBot token',v.switchbot_token||'(none)'],['SwitchBot key',v.switchbot_key||'(none)']]:[])]));
   list(); ready(); if(edit) $('name').focus();
 }
 function ready(){

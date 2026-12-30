@@ -676,7 +676,7 @@ static void netTask(void*) {
 
 void mqtt_link_begin() {
   net_config_load(cfg);
-  switchbot_begin(cfg.switchbotToken, cfg.switchbotKey, cfg.switchbotSensors);
+  switchbot_begin(cfg.switchbotToken, cfg.switchbotKey);
   lock = xSemaphoreCreateMutex();
   if (!net_config_has_network(cfg)) {
     status.state = LinkState::NoNetwork;

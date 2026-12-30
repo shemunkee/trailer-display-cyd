@@ -58,6 +58,7 @@ static void showDataStatus() {
 }
 
 void nav_show(Page p) {
+  temps_screen_close_chooser();
   current = p;
   showDataStatus();
   switchbot_show(p == Page::Temps);
@@ -231,6 +232,10 @@ static bool updateDataStatus(const LinkStatus& ls) {
   if (what) snprintf(text, sizeof(text), "%s " LV_SYMBOL_BULLET " %s", what, ago);
   else if (!dataMs && current == Page::Temps) snprintf(text, sizeof(text), "%s " LV_SYMBOL_BULLET " Asking...", source);
   else snprintf(text, sizeof(text), "%s " LV_SYMBOL_BULLET " Updated %s", source, ago);
+  if (current == Page::Temps && temps_screen_hint()) {
+    strlcpy(text, temps_screen_hint(), sizeof(text));
+    what = nullptr;
+  }
   ui_set_text(dataStatus, text);
   ui_set_color(dataStatus, what ? WARN : MUTED);
   return live;

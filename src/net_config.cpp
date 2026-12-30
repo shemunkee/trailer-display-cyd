@@ -19,7 +19,6 @@ void net_config_load(NetConfig& c) {
   c.vrmToken = prefs.getString("vrm_token", "");
   c.switchbotToken = prefs.getString("sb_token", "");
   c.switchbotKey = prefs.getString("sb_key", "");
-  c.switchbotSensors = prefs.getString("sb_names", "");
   // Older setups had a separate Cerbo hotspot (hs_ssid, hs_pass) at 172.24.24.1;
   // now there's one WiFi. Use the hotspot only if no WiFi was saved.
   if (c.wifiSsid.isEmpty()) {
@@ -48,7 +47,6 @@ void net_config_save(const NetConfig& c) {
   prefs.putString("vrm_token", c.vrmToken);
   prefs.putString("sb_token", c.switchbotToken);
   prefs.putString("sb_key", c.switchbotKey);
-  prefs.putString("sb_names", c.switchbotSensors);
   prefs.end();
 }
 

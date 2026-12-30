@@ -1,11 +1,14 @@
 #include "switchbot.h"
 
 #include <HTTPClient.h>
+#include <Preferences.h>
 #include <WiFiClientSecure.h>
 #include <esp_random.h>
 #include <mbedtls/base64.h>
 #include <mbedtls/md.h>
 #include <time.h>
+
+#include <memory>
 
 #include "switchbot_ca.h"
 #include "switchbot_parse.h"
@@ -14,20 +17,22 @@ static constexpr const char* API = "https://api.switch-bot.com/v1.1/devices";
 static constexpr uint32_t EVERY_MS = 60000;           // at most 5 requests a minute; SwitchBot allows 10000 a day
 static constexpr uint32_t RETRY_MS = 30000;
 static constexpr uint32_t REFUSED_MS = 5 * 60000;
-static constexpr uint32_t RELIST_MS = 10 * 60000;     // look again for sensors that weren't on the account
+static constexpr uint32_t RELIST_MS = 60 * 60000;     // look for new, renamed or removed sensors
 static constexpr uint32_t CLOCK_WAIT_MS = 10000;
 static constexpr uint32_t CLOCK_EVERY_MS = 12UL * 3600000;
 static constexpr uint32_t HTTP_TIMEOUT_MS = 10000;
 static constexpr int ANSWER_MAX = 12000;              // about 50 devices
 
 static String token, key;
-static bool chosen = false;  // the config names the sensors
 static SwitchbotStatus status;
 static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile bool shown = false;
+static volatile bool readNow = false;  // other sensors were chosen
+static SwitchbotDevice list[SWITCHBOT_LIST_MAX];
+static int listCount = 0;
+static char chosen[SWITCHBOT_MAX][sizeof(SwitchbotDevice::id)];  // IDs, so renaming a sensor doesn't lose it
 
 // Network task only
-static char ids[SWITCHBOT_MAX][20];
 static bool listed = false;
 static uint32_t listedAt = 0, triedAt = 0, waitMs = 0, clockAt = 0;  // waitMs 0 = never tried
 
@@ -46,26 +51,77 @@ SwitchbotStatus switchbot_status() {
   return s;
 }
 
-void switchbot_begin(const String& t, const String& k, const String& names) {
+int switchbot_list(SwitchbotDevice* out, int max) {
+  portENTER_CRITICAL(&mux);
+  int n = min(listCount, max);
+  for (int i = 0; i < n; i++) out[i] = list[i];
+  portEXIT_CRITICAL(&mux);
+  return n;
+}
+
+// The chosen sensors that are on the account, or the first ones if there are none.
+// Keeps the readings of those already shown. Call inside edit().
+static void applyChoice(SwitchbotStatus& s) {
+  static SwitchbotSensor next[SWITCHBOT_MAX];  // not on the stack of whichever task this is
+  int n = 0;
+  auto add = [&](const SwitchbotDevice& d) {
+    next[n] = SwitchbotSensor();
+    for (int i = 0; i < s.count; i++)
+      if (!strcmp(s.sensors[i].device.id, d.id)) next[n] = s.sensors[i];
+    next[n++].device = d;
+  };
+  for (int c = 0; c < SWITCHBOT_MAX; c++)
+    for (int i = 0; i < listCount && chosen[c][0]; i++)
+      if (!strcmp(list[i].id, chosen[c])) {
+        add(list[i]);
+        break;
+      }
+  if (!n)
+    for (int i = 0; i < listCount && n < SWITCHBOT_MAX; i++) add(list[i]);
+  for (int i = 0; i < n; i++) s.sensors[i] = next[i];
+  s.count = n;
+}
+
+// Saved with the display's own settings, not the setup values, so loading a config
+// over USB keeps the choice
+static constexpr const char* NVS_NS = "settings";
+static constexpr const char* NVS_KEY = "sb_ids";
+
+void switchbot_begin(const String& t, const String& k) {
   token = t;
   key = k;
+  Preferences prefs;
+  prefs.begin(NVS_NS, false);
+  String ids = prefs.getString(NVS_KEY, "");
+  prefs.end();
   int from = 0;
-  while (from < (int)names.length() && status.count < SWITCHBOT_MAX) {
-    int comma = names.indexOf(',', from);
-    if (comma < 0) comma = names.length();
-    String n = names.substring(from, comma);
-    n.trim();
-    if (!n.isEmpty()) strlcpy(status.sensors[status.count++].name, n.c_str(), sizeof(status.sensors[0].name));
+  for (int i = 0; i < SWITCHBOT_MAX && from < (int)ids.length(); i++) {
+    int comma = ids.indexOf(',', from);
+    if (comma < 0) comma = ids.length();
+    strlcpy(chosen[i], ids.substring(from, comma).c_str(), sizeof(chosen[i]));
     from = comma + 1;
   }
-  chosen = status.count > 0;
+}
+
+void switchbot_choose(const SwitchbotDevice* devices, int count) {
+  String ids;
+  edit([&](SwitchbotStatus& s) {
+    for (int i = 0; i < SWITCHBOT_MAX; i++) strlcpy(chosen[i], i < count ? devices[i].id : "", sizeof(chosen[i]));
+    applyChoice(s);
+  });
+  for (int i = 0; i < count && i < SWITCHBOT_MAX; i++) ids += (i ? "," : "") + String(devices[i].id);
+  Preferences prefs;
+  prefs.begin(NVS_NS, false);
+  prefs.putString(NVS_KEY, ids);
+  prefs.end();
+  readNow = true;
 }
 
 bool switchbot_configured() { return !token.isEmpty() && !key.isEmpty(); }
 
 void switchbot_show(bool open) { shown = open; }
 
-bool switchbot_due() { return shown && switchbot_configured() && (!waitMs || millis() - triedAt >= waitMs); }
+bool switchbot_due() { return shown && switchbot_configured() && (readNow || !waitMs || millis() - triedAt >= waitMs); }
 
 static void finish(SwitchbotProblem p) {
   triedAt = millis();
@@ -76,7 +132,10 @@ static void finish(SwitchbotProblem p) {
   });
 }
 
-void switchbot_no_wifi() { finish(SwitchbotProblem::NoWifi); }
+void switchbot_no_wifi() {
+  readNow = false;
+  finish(SwitchbotProblem::NoWifi);
+}
 
 // SwitchBot wants the time in every request, and the board has no clock
 static bool setClock() {
@@ -150,7 +209,6 @@ static bool answerBody(const String& json, const char*& start, const char*& end)
   return p && *p == '{' && sb_next_object(p, start, end);
 }
 
-// Finds each sensor's ID by its name, or takes the first thermometers if none were named
 static SwitchbotProblem listSensors(HTTPClient& http, WiFiClientSecure& tls) {
   String json;
   SwitchbotProblem p = get(http, tls, "", json);
@@ -160,44 +218,28 @@ static SwitchbotProblem listSensors(HTTPClient& http, WiFiClientSecure& tls) {
   const char* at = sb_find(start, end, "deviceList");
   if (!at || *at != '[') return SwitchbotProblem::NoAnswer;
   at++;
-  SwitchbotStatus next = switchbot_status();
-  if (!chosen) next.count = 0;
-  memset(ids, 0, sizeof(ids));
-  int found = 0;
-  while (sb_next_object(at, a, b)) {
-    char id[sizeof(ids[0])], name[40], type[32];
-    if (!sb_text(a, b, "deviceId", id, sizeof(id)) || !sb_text(a, b, "deviceName", name, sizeof(name))) continue;
+  std::unique_ptr<SwitchbotDevice[]> found(new SwitchbotDevice[SWITCHBOT_LIST_MAX]);
+  int n = 0;
+  while (n < SWITCHBOT_LIST_MAX && sb_next_object(at, a, b)) {
+    SwitchbotDevice& d = found[n];
+    char type[32], id[sizeof(d.id) + 1];
+    if (!sb_text(a, b, "deviceType", type, sizeof(type)) || !(strstr(type, "Meter") || strstr(type, "IOSensor"))) continue;
     // It goes into a web address, so only what an ID is made of
-    if (!id[0] || strspn(id, "0123456789ABCDEFabcdef") != strlen(id)) continue;
-    int slot = -1;
-    if (chosen) {
-      for (int i = 0; i < next.count && slot < 0; i++)
-        if (!ids[i][0] && !strcasecmp(next.sensors[i].name, name)) slot = i;
-    } else if (next.count < SWITCHBOT_MAX && sb_text(a, b, "deviceType", type, sizeof(type)) &&
-               (strstr(type, "Meter") || strstr(type, "IOSensor"))) {
-      slot = next.count++;
-      next.sensors[slot] = SwitchbotSensor();
-      sb_text(a, b, "deviceName", next.sensors[slot].name, sizeof(next.sensors[slot].name));
-    }
-    if (slot < 0) continue;
-    strlcpy(ids[slot], id, sizeof(ids[slot]));
-    found++;
+    if (!sb_text(a, b, "deviceId", id, sizeof(id)) || !id[0] || strlen(id) >= sizeof(d.id) ||
+        strspn(id, "0123456789ABCDEFabcdef") != strlen(id)) continue;
+    strlcpy(d.id, id, sizeof(d.id));
+    sb_text(a, b, "deviceName", d.name, sizeof(d.name));
+    n++;
   }
   edit([&](SwitchbotStatus& s) {
-    s.count = next.count;
-    for (int i = 0; i < SWITCHBOT_MAX; i++) s.sensors[i] = next.sensors[i];
+    for (int i = 0; i < n; i++) list[i] = found[i];
+    listCount = n;
+    applyChoice(s);
   });
   listed = true;
   listedAt = millis();
-  Serial.printf("SwitchBot: %d of %d sensors found on the account\n", found, next.count);
-  return found ? SwitchbotProblem::None : SwitchbotProblem::NoSensors;
-}
-
-static bool anyMissing() {
-  int count = switchbot_status().count;
-  for (int i = 0; i < count; i++)
-    if (!ids[i][0]) return true;
-  return !count;
+  Serial.printf("SwitchBot: %d thermometers on the account\n", n);
+  return n ? SwitchbotProblem::None : SwitchbotProblem::NoSensors;
 }
 
 static SwitchbotProblem readAll() {
@@ -214,30 +256,29 @@ static SwitchbotProblem readAll() {
   http.setTimeout(HTTP_TIMEOUT_MS);
   http.setConnectTimeout(HTTP_TIMEOUT_MS);
   http.setUserAgent("cyd-victron-display");
-  if (!listed || (anyMissing() && millis() - listedAt >= RELIST_MS)) {
+  if (!listed || millis() - listedAt >= RELIST_MS) {
     SwitchbotProblem p = listSensors(http, tls);
     if (p != SwitchbotProblem::None) return p;
   }
-  int count = switchbot_status().count, answered = 0, asked = 0;
-  for (int i = 0; i < count && shown; i++) {
+  int answered = 0, asked = 0;
+  for (int i = 0; i < SWITCHBOT_MAX && shown && !readNow; i++) {
+    SwitchbotStatus now = switchbot_status();
+    if (i >= now.count) break;
     SwitchbotSensor r;
-    if (ids[i][0]) {
-      asked++;
-      String json;
-      SwitchbotProblem p = get(http, tls, String("/") + ids[i] + "/status", json);
-      if (p != SwitchbotProblem::None) return p;
-      const char *a, *b;
-      float battery;
-      if (answerBody(json, a, b) && sb_number(a, b, "temperature", r.tempC)) {
-        answered++;
-        sb_number(a, b, "humidity", r.humidity);
-        if (sb_number(a, b, "battery", battery) && battery >= 0 && battery <= 100) r.battery = (int8_t)battery;
-      }
+    r.device = now.sensors[i].device;
+    asked++;
+    String json;
+    SwitchbotProblem p = get(http, tls, String("/") + r.device.id + "/status", json);
+    if (p != SwitchbotProblem::None) return p;
+    const char *a, *b;
+    float battery;
+    if (answerBody(json, a, b) && sb_number(a, b, "temperature", r.tempC)) {
+      answered++;
+      sb_number(a, b, "humidity", r.humidity);
+      if (sb_number(a, b, "battery", battery) && battery >= 0 && battery <= 100) r.battery = (int8_t)battery;
     }
-    edit([&](SwitchbotStatus& s) {
-      s.sensors[i].tempC = r.tempC;
-      s.sensors[i].humidity = r.humidity;
-      s.sensors[i].battery = r.battery;
+    edit([&](SwitchbotStatus& s) {  // unless another choice moved it meanwhile
+      if (i < s.count && !strcmp(s.sensors[i].device.id, r.device.id)) s.sensors[i] = r;
     });
   }
   Serial.printf("SwitchBot: %d of %d sensors answered\n", answered, asked);
@@ -247,11 +288,12 @@ static SwitchbotProblem readAll() {
 
 void switchbot_run() {
   uint32_t start = millis();
+  readNow = false;
   Serial.printf("SwitchBot: reading (heap %u free, largest block %u)\n", (unsigned)ESP.getFreeHeap(),
                 (unsigned)ESP.getMaxAllocHeap());
   SwitchbotProblem p = readAll();
   Serial.printf("SwitchBot: took %u ms, stack %u bytes spare\n", (unsigned)(millis() - start),
                 (unsigned)uxTaskGetStackHighWaterMark(nullptr));
-  if (!shown) return;  // cut short by leaving the page or the screen going off; still due next time
+  if (!shown || readNow) return;  // cut short by leaving the page, the screen going off or a new choice; still due
   finish(p);
 }

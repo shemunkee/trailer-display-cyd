@@ -59,8 +59,8 @@ class Tests(unittest.TestCase):
         path.chmod(0o600)
         shown = app.list_displays()[0]["values"]
         self.assertEqual((shown["switchbot_token"], shown["switchbot_key"]), ("tok1", "key1"))
-        app.save_display("me", {**shown, "switchbot_sensors": "Fridge, Freezer"})
-        for line in ("SwitchBot_Token=tok1", "SwitchBot_Key=key1", "switchbot_sensors=Fridge, Freezer"):
+        app.save_display("me", {**shown, "switchbot_key": "key2"})
+        for line in ("SwitchBot_Token=tok1", "SwitchBot_Key=key2"):
             self.assertIn(line, path.read_text().splitlines())
         page = (Path(app.__file__).parent / "setup_app.html").read_text()
         for key in usb.KEYS:  # every config line can be seen and edited
