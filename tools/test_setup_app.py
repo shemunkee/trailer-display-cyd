@@ -48,7 +48,7 @@ class Tests(unittest.TestCase):
         path.write_text("# mine\nwifi_ssid=Old\nwifi_password=oldpassword\nCYD_VRM_TOKEN=tok1\nGarmin_VRM_TOKEN=tok2\n")
         path.chmod(0o600)
         app.save_display("me", {**app.list_displays()[0]["values"], "wifi_ssid": "New"})
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
         for line in ("# mine", "wifi_ssid=New", "wifi_password=oldpassword", "CYD_VRM_TOKEN=tok1", "Garmin_VRM_TOKEN=tok2"):
             self.assertIn(line, text.splitlines())
         app.save_display("me", {"wifi_ssid": "New", "vrm_token": "tok3"})
@@ -64,8 +64,8 @@ class Tests(unittest.TestCase):
         self.assertEqual((shown["switchbot_token"], shown["switchbot_key"]), ("tok1", "key1"))
         app.save_display("me", {**shown, "switchbot_key": "key2"})
         for line in ("SwitchBot_Token=tok1", "SwitchBot_Key=key2"):
-            self.assertIn(line, path.read_text().splitlines())
-        page = (Path(app.__file__).parent / "setup_app.html").read_text()
+            self.assertIn(line, path.read_text(encoding="utf-8").splitlines())
+        page = (Path(app.__file__).parent / "setup_app.html").read_text(encoding="utf-8")
         for key in usb.KEYS:  # every config line can be seen and edited
             self.assertIn(f'id="{key}"', page)
 
@@ -73,13 +73,13 @@ class Tests(unittest.TestCase):
         text = "# note\r\nwifi_ssid=Fake Net\r\nwifi_password=fakepass123\r\n"  # as saved on Windows
         self.assertEqual(app.import_config("My Trailer!.txt", text), "My-Trailer")
         copy = self.dir / "My-Trailer.conf"
-        self.assertEqual(copy.read_text(), text.replace("\r\n", "\n"))
+        self.assertEqual(copy.read_text(encoding="utf-8"), text.replace("\r\n", "\n"))
         if app.os.name == "posix":
             self.assertEqual(copy.stat().st_mode & 0o077, 0)
         self.assertEqual(app.import_config("My Trailer!.txt", text), "My-Trailer")  # same file again
-        self.assertEqual(app.import_config("My-Trailer.conf", copy.read_text()), "My-Trailer")  # from the config folder itself
+        self.assertEqual(app.import_config("My-Trailer.conf", copy.read_text(encoding="utf-8")), "My-Trailer")  # from the config folder itself
         self.assertEqual(app.import_config("My Trailer!.txt", "wifi_ssid=Changed\n"), "My-Trailer-2")  # never replaces a different one
-        self.assertIn("Fake Net", copy.read_text())
+        self.assertIn("Fake Net", copy.read_text(encoding="utf-8"))
         self.assertEqual(app.import_config("../../evil/x.conf", "wifi_ssid=a\n"), "x")
         before = sorted(p.name for p in self.dir.iterdir())
         for bad in ("\ufffd\ufffd\0", "hello=1\n", "sekrit-line\n", "", "wifi_ssid=x\n" * 9000):
@@ -91,13 +91,13 @@ class Tests(unittest.TestCase):
     def test_bad_input_changes_nothing(self):
         app.save_display("", FORM)
         path = self.dir / "test-unit.conf"
-        before = path.read_text()
+        before = path.read_text(encoding="utf-8")
         for bad in ({"wifi_ssid": ""}, {**FORM, "wifi_password": "two\nlines here"}, {**FORM, "cerbo_port": "0"}):
             with self.assertRaises(usb.SetupError):
                 app.save_display("test-unit", bad)
         with self.assertRaises(usb.SetupError):
             app.save_display("../x", FORM)
-        self.assertEqual(path.read_text(), before)
+        self.assertEqual(path.read_text(encoding="utf-8"), before)
         self.assertEqual([p.name for p in self.dir.iterdir()], ["test-unit.conf"])
 
     def test_vrm(self):
