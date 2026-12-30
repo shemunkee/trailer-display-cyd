@@ -82,6 +82,8 @@ static void handleConfig() {
   j += String("\"gx_pass\":") + (cfg.gxPass.isEmpty() ? "false" : "true");
   j += String(",\"wf_pass\":") + (cfg.wifiPass.isEmpty() ? "false" : "true");
   j += String(",\"vrm_token\":") + (cfg.vrmToken.isEmpty() ? "false" : "true");
+  j += String(",\"sb_token\":") + (cfg.switchbotToken.isEmpty() ? "false" : "true");
+  j += String(",\"sb_key\":") + (cfg.switchbotKey.isEmpty() ? "false" : "true");
   j += "}}";
   server.sendHeader("Cache-Control", "no-store");
   server.send(200, "application/json", j);
@@ -100,6 +102,13 @@ static void takeSecret(const char* name, String& dest) {
   if (!v.isEmpty()) dest = v;
 }
 
+// They're sent in web request headers
+static bool plain(const String& s) {
+  for (char ch : s)
+    if (ch <= ' ' || ch > '~') return false;
+  return true;
+}
+
 static void handleSave() {
   NetConfig next = cfg;
   next.deviceName = field("name");
@@ -115,6 +124,9 @@ static void handleSave() {
   next.vrmToken.trim();
   if (next.vrmToken.startsWith("Token ")) next.vrmToken = next.vrmToken.substring(6);
 
+  if (!field("sb_token").isEmpty()) next.switchbotToken = field("sb_token");
+  if (!field("sb_key").isEmpty()) next.switchbotKey = field("sb_key");
+
   String errors;
   long port = field("mq_port").toInt();
   if (next.mqttHost.isEmpty()) next.mqttHost = DEFAULT_MQTT_HOST;
@@ -126,6 +138,11 @@ static void handleSave() {
   if (next.wifiSsid.length() > 32) errors += "<p class=\"err\">The WiFi name can be at most 32 characters.</p>";
   if (!next.wifiPass.isEmpty() && next.wifiPass.length() < 8)
     errors += "<p class=\"err\">The WiFi password needs at least 8 characters.</p>";
+
+  if (next.switchbotToken.isEmpty() != next.switchbotKey.isEmpty())
+    errors += "<p class=\"err\">SwitchBot needs both the token and the secret key. Fill in both, or leave both blank.</p>";
+  if (!plain(next.switchbotToken) || !plain(next.switchbotKey))
+    errors += "<p class=\"err\">The SwitchBot token and key can't have spaces or special characters in them. Copy them again.</p>";
 
   if (!errors.isEmpty()) {
     sendResult(400, errors + "<p><a href=\"/\">Back to the form</a></p>");

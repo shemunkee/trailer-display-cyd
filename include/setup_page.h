@@ -54,10 +54,17 @@ button.main{width:100%;background:#7C88F7;color:#000;font-weight:600;padding:12p
 <label>VRM access token</label><div data-secret="vrm_token"></div>
 <p class="note">Create the token for a separate, read-only VRM user that only has access to this installation. Paste just the token.</p>
 </section>
+<section>
+<h2>SwitchBot (optional)</h2>
+<p class="note">Shows your SwitchBot thermometers on the display. Choose which ones there, in Settings &gt; Data source.</p>
+<label>Token</label><div data-secret="sb_token"></div>
+<label>Secret key</label><div data-secret="sb_key"></div>
+<p class="note">Both are in the SwitchBot app, under Developer Options. The key can control everything on that SwitchBot account, locks included, so anyone who takes the display could get at them.</p>
+</section>
 <button class="main" type="submit">Save and restart</button>
 </form>
 <script>
-function input(name){var i=document.createElement('input');i.name=name;i.type='password';i.maxLength=128;return i}
+function input(name){var i=document.createElement('input');i.name=name;i.type='password';i.maxLength=256;return i}
 fetch('/config').then(function(r){return r.json()}).then(function(c){
  ['name','mq_host','mq_port','mq_user','wf_ssid','portal','vrm_user'].forEach(function(k){document.getElementById(k).value=c[k]});
  document.querySelectorAll('[data-secret]').forEach(function(d){

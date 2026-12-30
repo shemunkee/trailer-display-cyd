@@ -24,7 +24,7 @@ struct NetConfig {
   // Cloud mode: VRM over the same WiFi
   String portalId, vrmUser;
   String vrmToken;  // bare token; "Token " is added when connecting
-  // Optional SwitchBot thermometers (SPEC 5.8), only set over USB
+  // Optional SwitchBot thermometers (SPEC 5.8)
   String switchbotToken, switchbotKey;
 };
 
