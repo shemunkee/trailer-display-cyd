@@ -2,7 +2,7 @@
 
 A small touch screen that shows a Victron RV power system live: battery, solar, shore or generator, AC loads, the Quattro and alarms. It runs on a $12 "Cheap Yellow Display" (ESP32-2432S028R) and reads the Cerbo GX over MQTT, on the trailer WiFi first and through the Victron VRM cloud when the Cerbo isn't reachable.
 
-It's read only. It never changes anything on the Victron system.
+It never changes anything on the Victron system. It can switch Shelly plugs and switches that are on the same WiFi.
 
 * **Setting up a display you were given?** Follow [docs/SETUP.md](docs/SETUP.md).
 * **Installing one from a Windows PC?** Follow [docs/WINDOWS.md](docs/WINDOWS.md). There's one program to download.

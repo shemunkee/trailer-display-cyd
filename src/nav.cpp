@@ -12,8 +12,10 @@
 #include "overview_screen.h"
 #include "settings.h"
 #include "settings_screen.h"
+#include "shelly.h"
 #include "snooze.h"
 #include "solar_screen.h"
+#include "switch_screen.h"
 #include "switchbot.h"
 #include "tanks_screen.h"
 #include "temps_screen.h"
@@ -42,7 +44,7 @@ static Page current = Page::Overview;
 static lv_timer_t* updateTimer;
 
 static const uint8_t* const ICON_DATA[PAGE_COUNT] = {
-    nav_icon_home, nav_icon_battery, nav_icon_solar, nav_icon_ac, nav_icon_tanks, nav_icon_temps, nav_icon_alarms, nav_icon_settings,
+    nav_icon_home, nav_icon_battery, nav_icon_solar, nav_icon_ac, nav_icon_switches, nav_icon_tanks, nav_icon_temps, nav_icon_alarms, nav_icon_settings,
 };
 static bool alarmCheckDue = false;  // woke up: show Alarms once live data says there is one
 static bool jumpedToAlarms = false;  // Alarms opened by itself, and nobody has tapped the bar since
@@ -62,7 +64,8 @@ void nav_show(Page p) {
   current = p;
   showDataStatus();
   switchbot_show(p == Page::Temps);
-  if (p == Page::Temps) mqtt_link_nudge();
+  shelly_show(p == Page::Switches);
+  if (p == Page::Temps || p == Page::Switches) mqtt_link_nudge();
   for (int i = 0; i < PAGE_COUNT; i++) {
     if (i == (int)p) lv_obj_remove_flag(pages[i], LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(pages[i], LV_OBJ_FLAG_HIDDEN);
@@ -103,6 +106,7 @@ static void showPageAfterWaking(const VictronData& d) {
 
 void nav_woke() {
   switchbot_show(current == Page::Temps);
+  shelly_show(current == Page::Switches);
   alarmCheckDue = true;
   nav_refresh();  // nothing was drawn while asleep: grey the old values straight away
 }
@@ -133,7 +137,7 @@ static void buildBar(lv_obj_t* scr) {
   lv_obj_set_style_border_color(bar, lv_color_hex(DIVIDER), 0);
   lv_obj_set_style_pad_hor(bar, PAD, 0);
   lv_obj_set_style_pad_ver(bar, 4, 0);
-  lv_obj_set_style_pad_column(bar, 3, 0);  // as in the mockup; seven buttons of about 40px, eight of 34
+  lv_obj_set_style_pad_column(bar, 3, 0);  // as in the mockup; eight buttons of 34px, nine of 30
   lv_obj_set_flex_flow(bar, LV_FLEX_FLOW_ROW);
   lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
   lv_obj_remove_flag(bar, LV_OBJ_FLAG_SCROLLABLE);
@@ -228,9 +232,17 @@ static bool updateDataStatus(const LinkStatus& ls) {
     dataMs = temps_screen_read_ms();
     source = "SWITCHBOT";
   }
+  if (current == Page::Switches) {  // straight from the Shellys, whether or not the Cerbo answers
+    bool noWifi = ls.state == LinkState::NoNetwork || ls.state == LinkState::NetworkMissing || ls.state == LinkState::JoinFailed;
+    what = noWifi ? "NO WIFI" : switch_screen_problem();
+    dataMs = switch_screen_read_ms();
+    source = "SHELLY";
+  }
   if (dataMs) fmtAgo(ago, sizeof(ago), dataMs);
-  if (what) snprintf(text, sizeof(text), "%s " LV_SYMBOL_BULLET " %s", what, ago);
+  if (what && !dataMs && current == Page::Switches) strlcpy(text, what, sizeof(text));
+  else if (what) snprintf(text, sizeof(text), "%s " LV_SYMBOL_BULLET " %s", what, ago);
   else if (!dataMs && current == Page::Temps) snprintf(text, sizeof(text), "%s " LV_SYMBOL_BULLET " Asking...", source);
+  else if (!dataMs && current == Page::Switches) snprintf(text, sizeof(text), "%s " LV_SYMBOL_BULLET " Looking...", source);
   else snprintf(text, sizeof(text), "%s " LV_SYMBOL_BULLET " Updated %s", source, ago);
   if (current == Page::Temps && temps_screen_hint()) {
     strlcpy(text, temps_screen_hint(), sizeof(text));
@@ -250,6 +262,7 @@ static void onUpdate(lv_timer_t*) {
   LinkStatus link = mqtt_link_status();
   VictronData d;
   victron_data_get(d);
+  if (current == Page::Switches) switch_screen_update();
   bool live = updateDataStatus(link);  // before dimming, so it keeps its color
   ui_set_dim(!live);
   overview_screen_update(d);
@@ -293,6 +306,7 @@ void nav_begin() {
   battery_screen_create(pages[(int)Page::Battery]);
   solar_screen_create(pages[(int)Page::Solar]);
   ac_screen_create(pages[(int)Page::Ac]);
+  switch_screen_create(pages[(int)Page::Switches]);
   tanks_screen_create(pages[(int)Page::Tanks]);
   if (switchbot_configured()) temps_screen_create(pages[(int)Page::Temps]);
   settings_screen_create(pages[(int)Page::Settings]);

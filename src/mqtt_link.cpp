@@ -9,6 +9,7 @@
 
 #include "net_config.h"
 #include "ota.h"
+#include "shelly.h"
 #include "switchbot.h"
 #include "venus_ca.h"
 #include "victron_data.h"
@@ -16,6 +17,7 @@
 static constexpr uint32_t JOIN_TIMEOUT_MS = 15000;    // SPEC 5.3
 static constexpr uint32_t REJOIN_TIMEOUT_MS = 6000;   // same access point as last time, before a full scan
 static constexpr uint32_t WAKE_MAX_MS = 30000;
+static constexpr uint32_t SHELLY_FIRST_MS = 8000;     // a search and a first reading
 static constexpr uint32_t DISCOVERY_MS = 10000;
 static constexpr uint32_t MDNS_TIMEOUT_MS = 2000;   // venus.local lookup
 static constexpr int32_t PROBE_TIMEOUT_MS = 3000;   // is the Cerbo broker answering?
@@ -153,6 +155,7 @@ void mqtt_link_sleep() {
   if (!task) return;
   asleep = true;
   switchbot_show(false);
+  shelly_show(false);
   xTaskNotifyGive(task);
 }
 
@@ -551,10 +554,26 @@ static bool tryCloud() {
   return false;
 }
 
+// Shelly steps that are due, for up to this long (SPEC 5.9)
+static void runShelly(uint32_t maxMs) {
+  uint32_t start = millis();
+  while (!asleep && WiFi.status() == WL_CONNECTED && shelly_due() && millis() - start < maxMs) shelly_run();
+}
+
+// Between attempts: ends early for sleep, waking, or a page that needs the connection now
+static void waitToRetry(uint32_t ms, uint32_t wake) {
+  uint32_t start = millis();
+  while (!asleep && wake == wakes && millis() - start < ms) {
+    runShelly(ms);
+    if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(min(ms, (uint32_t)250))) && !shelly_due()) return;
+  }
+}
+
 // One attempt (SPEC 5.3): join the WiFi, then the Cerbo directly and VRM over the same
 // WiFi, starting with whichever worked last. Gives up between steps when the screen goes off.
 static bool connectOnce() {
   if (!ensureWifi() || asleep) return false;
+  runShelly(SHELLY_FIRST_MS);  // before the Cerbo and VRM, which can take a while when they don't answer
   if (lastGood != LinkMode::Cloud) return tryLocal() || (!asleep && tryCloud());
   if (tryCloud()) return true;
   LinkStatus why = mqtt_link_status();
@@ -639,7 +658,7 @@ static void netTask(void*) {
     if (!connectOnce()) {
       if (asleep || wake != wakes) continue;  // cut short by the screen going off
       waking = false;
-      ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(retry));  // sleeping or waking ends the wait
+      waitToRetry(retry, wake);
       retry = min(retry * 2, RETRY_MAX_MS);
       continue;
     }
@@ -657,6 +676,7 @@ static void netTask(void*) {
       if (shouldSwitchToLocal()) break;
       if (ota_work_due()) break;  // update check or install: needs the memory MQTT's TLS uses
       if (switchbot_due()) break;  // the same
+      if (shelly_due()) shelly_run();  // plain HTTP, so MQTT can stay open
       vTaskDelay(pdMS_TO_TICKS(2));
     }
     bool wifiUp = WiFi.status() == WL_CONNECTED;

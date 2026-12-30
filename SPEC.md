@@ -12,7 +12,7 @@ Screen mockups: `design/screens.html` (open in a browser; real 320 x 240 size). 
 
 ## 1. Goal
 
-A small wall display in the RV that shows the Victron system status I normally check on the VRM portal. It's read only. It joins the trailer WiFi (the same network the Cerbo GX is on), reads the Cerbo directly first, and falls back to the VRM cloud over that WiFi when the Cerbo can't be reached.
+A small wall display in the RV that shows the Victron system status I normally check on the VRM portal. It's read only for the Victron system; Shelly plugs and switches can be switched from it (1.0.9, 6.14). It joins the trailer WiFi (the same network the Cerbo GX is on), reads the Cerbo directly first, and falls back to the VRM cloud over that WiFi when the Cerbo can't be reached.
 
 ## 2. Hardware
 
@@ -188,6 +188,16 @@ These paths are my best understanding of Venus OS. **Verify every one against th
 * **Only while the Temperatures page is open:** at once when it opens, then every minute (at most 5 requests a minute; the limit is 10,000 a day). Two secure connections don't fit in memory, so MQTT closes first and reconnects after; a new Victron alarm in those seconds shows after the reconnect. Waking on that page reads the temperatures before Victron. Leaving the page stops it.
 * After a failure it tries again in 30 s; after a refused key, in 5 minutes.
 
+### 5.9 Shelly plugs and switches (1.0.9)
+
+* **Decision (2026-12-30, Sabrina):** switched from the CYD too, over the trailer WiFi, not Shelly's cloud. No account, key or setup; works without internet. Only devices on the same WiFi as the display are found.
+* Found by mDNS (`_shelly._tcp`, then `_http._tcp` for the first generation; host names starting with `shelly`). `GET /shelly` says which generation. Gen2 and later: `/rpc/Switch.GetConfig`, `Switch.GetStatus` and `Switch.Set` with `on=true` or `false`. Gen1: `/settings`, `/status`, `/relay/N?turn=on` or `off`. From Shelly's documentation and tested against pretend devices only, not yet a real one.
+* Up to 10 switches, up to 4 per device. Sensors, dimmers, bulbs and roller (awning, blind) devices are left out. A device with a password shows but can't be used.
+* Only while the Switches page is open: each switch is read every 3 s, one that doesn't answer every 15 s. Searches when the page first opens, then every 5 minutes, or every 30 s when none are found or one is missing. Plain HTTP on the network task, so MQTT stays connected.
+* A tap says on or off, never "toggle". The display then reads the device back and shows what it says. A tap that can't be sent within 10 s is dropped, so nothing switches later by surprise. Nothing switches by itself.
+* Anyone on the trailer WiFi can already switch a Shelly that has no password; the display adds no new way in. On a WiFi shared with other people (a campground), their Shellys would show up too.
+* The lists are made when the page first opens: the board's fixed memory (`dram0_0_seg`) is full to within about 1 KB.
+
 ## 6. Screens
 
 320x240 landscape. Mockups are the reference: https://claude.ai/artifact/1YQthzTCZrTkbtBv76tEti
@@ -205,7 +215,7 @@ These paths are my best understanding of Venus OS. **Verify every one against th
 
 ### 6.2 Navigation
 
-* Bottom bar, 40px tall, on every main screen: seven icon buttons, in order Overview, Battery, Solar, AC, Tanks, Alarms, Settings (Tanks added 2026-11-25). With SwitchBot set up there are eight, about 34px wide: Temperatures sits between Tanks and Alarms (1.0.8). 3px between buttons as in the mockup, so each is about 40px wide; the active bar is 20px, and the alarm dot sits 5px from the top and 9px from the right.
+* Bottom bar, 40px tall, on every main screen: seven icon buttons, in order Overview, Battery, Solar, AC, Tanks, Alarms, Settings (Tanks added 2026-11-25). With SwitchBot set up there are eight, about 34px wide: Temperatures sits between Tanks and Alarms (1.0.8). Switches sits after AC on every display (1.0.9): eight buttons, or nine of 30px with Temperatures. 3px between buttons as in the mockup, so each is about 40px wide; the active bar is 20px, and the alarm dot sits 5px from the top and 9px from the right.
 * Active screen: card background behind the icon plus a blue bar on top
 * Red dot on the Alarms icon when any alarm or warning is active
 * No swipes. Taps only (resistive touch).
@@ -349,9 +359,18 @@ Follows the Tanks mockup: one card per LPG tank, side by side.
 * Top right: `SWITCHBOT • Updated just now`, or in amber NO WIFI, SWITCHBOT KEY REFUSED, SWITCHBOT NOT ANSWERING or NO SENSORS FOUND. Temperatures turn grey after 5 minutes without a reading.
 * One label per column, not per value, to spare LVGL's memory.
 
+### 6.14 Switches (1.0.9)
+
+* Its own button in the bottom bar (Sabrina, 2026-12-30: not behind AC loads; the AC screen stays as it was).
+* One line per switch, by name: name, watts, an On/Off button (green when on). One tap switches, no confirmation. `...` until the device confirms. The finger has to press and lift on the same row.
+* Five fit. With more, four show and the last row says `1-4 of 8` with More.
+* In place of the watts: Overload (the device reports a problem), No answer, or Password. Nothing for a device that doesn't measure. Letters the fonts lack are left out of names.
+* Top right: `SHELLY • Updated just now`, or in amber NO WIFI or NO SHELLY FOUND ON WIFI. Doesn't depend on the Cerbo or VRM.
+* Two labels, with the buttons drawn by hand, to spare LVGL's memory.
+
 ## 7. Security and privacy rules
 
-* Read only. Never publish to `W/` topics.
+* Read only for Victron. Never publish to `W/` topics.
 * No credentials, tokens, SSIDs or portal IDs in the source code or git. Everything comes from setup and lives in NVS.
 * Never print secrets to serial logs. Mask them (for example `Token ****abcd`). Passwords log only as set/empty; the setup WiFi password is shown on screen, never logged.
 * NVS is not encrypted in v1, so someone with the board in hand could read the saved values. Turning on ESP32 flash encryption is hard to undo, so it's left out; the read-only VRM user limits the damage.
@@ -362,7 +381,7 @@ Follows the Tanks mockup: one card per LPG tank, side by side.
 
 ## 8. Later (don't build yet)
 
-* **Control the trailer from the 4.3B (decision 2026-12-30, Sabrina; not built).** The 4.3B replaces "read only" (5, 7) with switching from the screen; the goal is the whole trailer. The CYD stays read only for Victron. Sabrina asked about Shelly switches on the CYD too: proposed as five rows behind AC loads on the overview, as the bottom bar is full. Mock-up of both: design/controls_demo.html (made up devices).
+* **Control the trailer from the 4.3B (decision 2026-12-30, Sabrina; not built).** The 4.3B replaces "read only" (5, 7) with switching from the screen; the goal is the whole trailer. The CYD stays read only for Victron. Shelly switches are on the CYD since 1.0.9 (5.9, 6.14). Mock-up: design/controls_demo.html (made up devices; its CYD part is older than what was built).
   * Shelly plugs and switches: over the trailer WiFi, not Shelly's cloud, so no key is stored and it works offline (Gen2+ `/rpc/...`, Gen1 `/relay/0`; from their documentation, not tested). If a Shelly password is set, the display would need it, and it allows everything.
   * Victron (Quattro mode, shore current limit, generator, Cerbo relays): writes to `W/` topics on the Cerbo, only over the trailer WiFi. The VRM login stays read only.
   * **Confirmation (Sabrina, 2026-12-30):** Shelly plugs and switches act on one tap, no confirmation, whatever is plugged in. Every Victron control asks first.
@@ -526,3 +545,4 @@ Follows the Tanks mockup: one card per LPG tank, side by side.
 | 2026-12-27 | Display Setup: recognizes a config that's already on the display and skips choosing one; says "up to date" or "needs update" (6.9). Tested with pretend displays only. No firmware change. |
 | 2026-12-27 | 1.0.7: WiFi and data link off while the screen is off; Alarms or the last page on waking (6.10, 6.11); update check before sleeping only (5.7); share of the total on the AC and DC tiles (6.3); DC load on Battery in place of Time to go, opened by tapping the SOC ring or the DC tile, DC loads screen removed (6.3, 6.4); data status line with age (5.6); sleep photo on one display (6.10); reconnects start with whichever of Cerbo and VRM worked last (5.3). Tested in the simulator and with a pretend WiFi and Cerbo, not yet on a board. |
 | 2026-12-30 | 1.0.8, not published: Temperatures page from SwitchBot (5.8, 6.13), with a chooser for the sensors, two optional config lines (6.9), and updates that carry on after a dropped connection (5.7). SwitchBot temperatures and the chooser confirmed on Sabrina's display; the up arrows and the download fix only tested on the Mac so far. Flash 96%, photos included. |
+| 2026-12-30 | 1.0.9, not published: Switches page for Shelly plugs and switches on the trailer WiFi, with its own button in the bottom bar (5.9, 6.2, 6.14). Tested in the simulator with pretend Shelly devices, and with a pretend WiFi and Cerbo; not yet on a board or with a real Shelly. Flash 96.7%, all photos kept. |
