@@ -51,6 +51,7 @@ MODELS = [
 ]
 # What to call a plugged-in display. An ESP32-S3 is the 4.3B's chip, but other boards use it too, so the page says "looks like".
 CHIPS = {"ESP32": 'CYD 2.8"', "ESP32-S3": 'Waveshare 4.3B'}
+PROGRAM = "Display-Setup-Windows.exe"  # as .github/workflows/display-setup.yml names it
 VRM_API = "https://vrmapi.victronenergy.com/v2"
 
 
@@ -339,6 +340,23 @@ def up_to_date(found, published, ours):
     return bool(numbers(found)) and numbers(found) >= min(numbers(published or ours), numbers(ours))
 
 
+def app_update(get=urllib.request.urlopen):
+    """Is there a newer Display Setup? Only for the Windows program: on the Mac the app comes with the project.
+    It only gives the download link, and never replaces itself."""
+    if not usb.FROZEN:
+        return {}
+    ours, published = from_version_h("FW_VERSION"), published_version(get)
+    newer, link = bool(published) and numbers(published) > numbers(ours), ""
+    if newer:  # GitHub adds the program a few minutes after the release itself
+        url = f"https://github.com/{from_version_h('OTA_REPO')}/releases/latest/download/{PROGRAM}"
+        try:
+            with get(urllib.request.Request(url, headers={"User-Agent": "display-setup"}, method="HEAD"), timeout=8):
+                link = url
+        except OSError:
+            pass
+    return {"version": ours, "published": published, "newer": newer, "link": link}
+
+
 def read_start(board):
     """Restarts the display and returns what its software reports: (screen as a CYD model id, version), or None for each."""
     try:
@@ -596,6 +614,7 @@ ACTIONS = {
     "/test-vrm": lambda server, body: {"message": test_vrm(str(body.get("profile") or ""))},
     "/test-switchbot": lambda server, body: {"message": test_switchbot(str(body.get("profile") or ""))},
     "/ports": lambda server, body: {"ports": usb.list_ports(usb.esptool_python())},
+    "/app": lambda server, body: app_update(),
     "/board": do_board,
     "/setup": do_setup,
     "/progress": lambda server, body: server.job.state,

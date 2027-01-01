@@ -23,7 +23,7 @@ The page looks like a website, but it runs on your PC and only your PC can open 
 2. **Config:** press **Browse for a file** if you were given a config file. Otherwise choose **Make a new one** and fill it in. Use **Test VRM login** and **Test SwitchBot** to check those details. Press **Next**.
 3. **Set up:** press the button and leave the display plugged in, about 3 minutes.
 
-Press **Quit** when you're done. To update or change a display later, download the newest version and do the same again.
+Press **Quit** when you're done. To update or change a display later, open the program again and do the same. If a newer version of the program is out, a box at the top of the page says so: press **Download it**, then **Quit**, and open the file you downloaded. Your saved configs stay. (Version 1.0.8 of the program doesn't check this, so download the newest one from the link above.)
 
 ## If something's wrong
 
@@ -37,6 +37,6 @@ Press **Quit** when you're done. To update or change a display later, download t
 
 * The config file holds passwords. Never upload it to GitHub, and only send it privately.
 * It's kept on your PC, in the `.config\trailer-display` folder inside your user folder, and copied to the display over the cable.
-* The program downloads the display's software from GitHub and sends no details with that. The two test buttons send the VRM token to Victron, and the SwitchBot token to SwitchBot, only when you press them.
+* The program asks GitHub for the latest version and downloads the display's software from there, and sends no details with that. The two test buttons send the VRM token to Victron, and the SwitchBot token to SwitchBot, only when you press them.
 
 The program includes [esptool](https://github.com/espressif/esptool) by Espressif, unchanged, under the GPL version 2 or later. Its source is at that link.

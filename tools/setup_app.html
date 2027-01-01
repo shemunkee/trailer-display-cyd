@@ -30,9 +30,16 @@ progress{width:100%;height:10px;margin-top:12px;accent-color:#7C88F7}
 .nav{display:flex;justify-content:space-between;gap:10px}
 .found{font-size:18px;font-weight:600;margin:0}
 dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:14px 0 0;font-size:15px}dt{color:#9AA0B4}dd{margin:0;overflow-wrap:anywhere}
+.update{border:1px solid #7C88F7}.update a{display:inline-block;padding:10px 14px;border-radius:6px;background:#7C88F7;color:#000;font-weight:600;text-decoration:none}
 [hidden]{display:none!important}
 </style></head><body><main>
 <header><h1>Display Setup</h1><button id="quit">Quit</button></header>
+
+<section class="update" id="update" role="status" hidden>
+<h2 id="newapp"></h2>
+<p class="note" id="newhow"></p>
+<a id="newlink" target="_blank" rel="noopener noreferrer" hidden>Download it</a>
+</section>
 
 <ol class="steps"><li>1. Display</li><li>2. Config</li><li>3. Set up</li></ol>
 
@@ -90,6 +97,7 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:14px 0 0;font
 <div class="actions" id="morebox" hidden><button id="more">Set up another display</button></div>
 </section>
 <div class="nav"><button id="back">← Back</button><button class="main" id="next">Next →</button></div>
+<p class="note" id="appver" style="margin-top:20px"></p>
 </main>
 <script>
 const $=id=>document.getElementById(id), key=location.hash.slice(1);
@@ -191,6 +199,19 @@ $('next').onclick=()=>{ msg('m3',''); $('look').hidden=$('morebox').hidden=true;
 $('back').onclick=()=>{ if(step===2&&dirty&&!confirm('Leave without saving your changes?')) return; if(step===2&&editing) choose(profile||null,false); go(step===3&&skipped?1:step-1) };
 $('change').onclick=()=>{ skipped=false; msg('m2','The display has this config now. Choose another one, or press Edit.'); msg('m3',''); $('morebox').hidden=true; go(2) };
 
+// --- this program: is there a newer one? (the Windows program only, the answer is empty on the Mac)
+async function checkApp(){
+  let a; try{ a=await call('/app') }catch(e){ return }
+  if(!a.version||closed) return;
+  $('appver').textContent=`Display Setup ${a.version}`+(a.newer?'':a.published?', up to date':" (couldn't check GitHub for a newer one)");
+  if(!a.newer) return;
+  $('newapp').textContent=`Display Setup ${a.published} is out`;
+  $('newhow').textContent=a.link?`You have ${a.version}. Download the new one, press Quit here, then open the file you downloaded. Your saved configs stay.`
+    :`You have ${a.version}. The new one isn't ready to download yet, so try again later. You can keep using this one.`;
+  if(a.link) $('newlink').href=a.link;
+  $('newlink').hidden=!a.link; $('update').hidden=false;
+}
+
 // --- display: notices one being plugged in or unplugged
 async function look(port){
   tried=port; board=null; matches=[]; $('look').hidden=true; $('found').textContent='Found something. Checking what it is…';
@@ -277,5 +298,5 @@ $('bad').onclick=()=>{ if(!board||board.mac!==last.target.mac){ $('look').hidden
 $('more').onclick=()=>{ choose(null,false); $('morebox').hidden=true; board=null; $('found').textContent='Unplug this display and plug in the next one.'; msg('m1','Or press Refresh to set up the same one again.'); go(1) };
 $('quit').onclick=()=>{ if(!dirty||confirm('Quit without saving your changes?')) work('m3','',async()=>{ await call('/quit'); closed=true; dirty=false; document.querySelector('main').replaceChildren(el('h1',{textContent:'Display Setup is closed'}),el('p',{textContent:'You can close this tab.'})) }).catch(()=>{}) };
 addEventListener('beforeunload',e=>{ if(dirty||busy) e.preventDefault() });
-(async()=>{ try{ sync(await call('/displays')); choose(null,false); watch() }catch(e){ msg('m1',e.message,'err') } })();
+(async()=>{ try{ sync(await call('/displays')); choose(null,false); checkApp(); watch() }catch(e){ msg('m1',e.message,'err') } })();
 </script></body></html>

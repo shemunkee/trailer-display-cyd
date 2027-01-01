@@ -329,6 +329,32 @@ class Tests(unittest.TestCase):
         self.assertFalse(app.signed_by_us(manifest.replace(b"1.0.7", b"1.0.9"), signature))
         self.assertFalse(app.signed_by_us(manifest, b"junk"))
 
+    def test_newer_setup_program(self):
+        ours = app.from_version_h("FW_VERSION")
+        asked = []
+
+        def github(version, program=True):
+            def get(request, timeout):
+                asked.append(request.full_url)
+                if request.full_url.endswith("manifest.json"):
+                    if version is None:
+                        raise urllib.error.URLError("offline")
+                    return io.BytesIO(json.dumps({"version": version}).encode())
+                if not program:
+                    raise urllib.error.HTTPError(request.full_url, 404, "Not Found", {}, None)
+                return io.BytesIO(b"")
+            return get
+        self.assertEqual(app.app_update(github("99.0.0")), {})  # on the Mac it comes with the project
+        self.assertEqual(asked, [])
+        with mock.patch.object(usb, "FROZEN", True):
+            new = app.app_update(github("99.0.0"))
+            self.assertEqual((new["version"], new["published"]), (ours, "99.0.0"))
+            self.assertRegex(new["link"], r"^https://github\.com/shemunkee/.+/latest/download/Display-Setup-Windows\.exe$")
+            self.assertEqual(app.app_update(github("99.0.0", program=False))["link"], "")  # GitHub is still building it
+            for version in (ours, "0.0.1"):
+                self.assertEqual(app.app_update(github(version)), {"version": ours, "published": version, "newer": False, "link": ""})
+            self.assertIsNone(app.app_update(github(None))["published"])
+
     def test_page_keeps_secrets_from_the_browser(self):
         page = app.PAGE.read_text(encoding="utf-8")
         self.assertNotIn("type:'password'", page)  # browsers offer to save and sync those
