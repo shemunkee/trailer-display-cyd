@@ -139,3 +139,17 @@ Then start the simulator from the Wokwi extension. It reads `wokwi.toml` and `di
 * No passwords, tokens or network names in the code. They're entered on the device's setup page and stored only on the device.
 * Cloud mode always checks TLS certificates.
 * The board's storage isn't encrypted. If a display is lost, delete its VRM token in VRM and change the GX password.
+
+## License
+
+Copyright 2026-2027 SheMunkee. Licensed under the [Apache License 2.0](LICENSE).
+
+You're welcome to use, change and share this, including in something you sell. If you share your version, in source or built form, you must:
+
+* keep the credit in [NOTICE](NOTICE), which names this project and links back to it
+* include the license
+* mark the files you changed
+
+The logo belongs to SheMunkee and isn't covered by the Apache license. Keep it unchanged or remove it. Please don't put a different logo in its place.
+
+It comes with no warranty.

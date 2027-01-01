@@ -1,0 +1,25 @@
+Trailer Display (CYD)
+Copyright 2026-2027 SheMunkee
+Original project: https://github.com/shemunkee/trailer-display-cyd
+
+Licensed under the Apache License 2.0. See LICENSE.
+
+If you share this project or anything based on it, in source or built form,
+the license (section 4) requires you to include a readable copy of this notice
+and the LICENSE file, and to mark the files you changed.
+
+The logo (include/logo_rgb565.h, tools/logo_source_rgb565.h and
+design/src/boards/logo_320x240.png) belongs to SheMunkee and is not covered by
+the Apache License. You may share it unchanged as part of this project or a
+version of it, or remove it. Please don't put a different logo in its place.
+
+----------------------------------------------------------------------
+Work by others, each under its own license:
+
+  Arduino core for ESP32      Espressif Systems and contributors  LGPL 2.1 or later
+  LVGL                        LVGL Kft                            MIT
+  Montserrat (in LVGL)        The Montserrat Project Authors      SIL Open Font License 1.1
+  TFT_eSPI                    Bodmer, with parts by Adafruit      FreeBSD, MIT and BSD
+  XPT2046_Touchscreen         Paul Stoffregen                     MIT
+  PubSubClient                Nicholas O'Leary                    MIT
+  esptool (Display Setup)     Espressif Systems and contributors  GPL 2.0 or later
